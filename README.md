@@ -10,13 +10,7 @@ This project is split into three core modules:
 2. **Summarization** – Generates a concise summary of the transcript using NLP
 3. **Action Item & Deadline Extraction** – Identifies tasks, owners, and deadlines from the transcript and displays results via a Flask web app
 
-## Team
 
-| Module | Owner |
-|---|---|
-| Speech Processing & Transcription | Person A |
-| Summarization | Person B |
-| Action Item Extraction + Integration/UI | Person C |
 
 ## Tech Stack
 
