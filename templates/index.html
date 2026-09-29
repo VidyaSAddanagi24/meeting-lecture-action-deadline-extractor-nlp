@@ -2,13 +2,47 @@
 <html>
 <head>
     <title>Meeting Summarizer</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 40px auto;
+            padding: 0 20px;
+        }
+        table {
+            border-collapse: collapse;
+            width: 100%;
+            margin-top: 10px;
+        }
+        th, td {
+            border: 1px solid #ccc;
+            padding: 8px 12px;
+            text-align: left;
+        }
+        th {
+            background-color: #f4f4f4;
+        }
+        button {
+            padding: 8px 16px;
+            margin-bottom: 15px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+    </style>
 </head>
 <body>
     <h1>Meeting/Lecture Summary</h1>
+
+    <a href="/download">
+        <button>Download Report</button>
+    </a>
+
+    <h2>Summary</h2>
     <p>{{ summary }}</p>
 
     <h2>Action Items</h2>
-    <table border="1">
+    {% if action_items %}
+    <table>
         <tr>
             <th>Task</th>
             <th>Owner</th>
@@ -22,5 +56,8 @@
         </tr>
         {% endfor %}
     </table>
+    {% else %}
+    <p>No action items detected.</p>
+    {% endif %}
 </body>
 </html>
