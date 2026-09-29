@@ -1,4 +1,4 @@
-from flask import Flask, render_template, Response
+from flask import Flask, render_template, Response, request, redirect, url_for
 import whisper
 import spacy
 import dateparser
@@ -14,6 +14,10 @@ warnings.filterwarnings("ignore", category=UserWarning)
 app = Flask(__name__)
 nlp = spacy.load("en_core_web_sm")
 
+UPLOAD_FOLDER = "uploads"
+os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
+
 TRANSCRIPT_CACHE_FILE = "transcript_cache.txt"
 
 # ---------- TRANSCRIPTION ----------
@@ -22,10 +26,6 @@ def clean_transcript(text):
     return text.strip()
 
 def get_transcript(audio_path, model_size="small"):
-    if os.path.exists(TRANSCRIPT_CACHE_FILE):
-        with open(TRANSCRIPT_CACHE_FILE, "r", encoding="utf-8") as f:
-            return f.read()
-
     model = whisper.load_model(model_size)
     result = model.transcribe(audio_path, language="en")
     transcript = clean_transcript(result["text"])
@@ -114,7 +114,7 @@ def extract_action_items(text):
     return results
 
 
-# ---------- REPORT GENERATION ----------
+# ---------- REPORT ----------
 def generate_report_text(summary, action_items):
     lines = []
     lines.append("MEETING/LECTURE SUMMARY REPORT")
@@ -148,18 +148,35 @@ def run_pipeline(audio_path):
     return summary, action_items
 
 
-AUDIO_PATH = "sample_audio.mp3"
+# Keeps track of the last uploaded file so /download can reuse it
+last_uploaded_path = {"path": None}
 
 
-@app.route("/")
+@app.route("/", methods=["GET"])
 def home():
-    summary, action_items = run_pipeline(AUDIO_PATH)
+    if last_uploaded_path["path"] is None:
+        return render_template("index.html", summary=None, action_items=None)
+
+    summary, action_items = run_pipeline(last_uploaded_path["path"])
     return render_template("index.html", summary=summary, action_items=action_items)
+
+
+@app.route("/upload", methods=["POST"])
+def upload_audio():
+    file = request.files.get("audio_file")
+    if file and file.filename:
+        filepath = os.path.join(app.config["UPLOAD_FOLDER"], file.filename)
+        file.save(filepath)
+        last_uploaded_path["path"] = filepath
+    return redirect(url_for("home"))
 
 
 @app.route("/download")
 def download_report():
-    summary, action_items = run_pipeline(AUDIO_PATH)
+    if last_uploaded_path["path"] is None:
+        return "No audio uploaded yet.", 400
+
+    summary, action_items = run_pipeline(last_uploaded_path["path"])
     report_text = generate_report_text(summary, action_items)
 
     return Response(

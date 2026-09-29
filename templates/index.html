@@ -3,61 +3,45 @@
 <head>
     <title>Meeting Summarizer</title>
     <style>
-        body {
-            font-family: Arial, sans-serif;
-            max-width: 800px;
-            margin: 40px auto;
-            padding: 0 20px;
-        }
-        table {
-            border-collapse: collapse;
-            width: 100%;
-            margin-top: 10px;
-        }
-        th, td {
-            border: 1px solid #ccc;
-            padding: 8px 12px;
-            text-align: left;
-        }
-        th {
-            background-color: #f4f4f4;
-        }
-        button {
-            padding: 8px 16px;
-            margin-bottom: 15px;
-            cursor: pointer;
-            font-size: 14px;
-        }
+        body { font-family: Arial, sans-serif; max-width: 800px; margin: 40px auto; padding: 0 20px; }
+        table { border-collapse: collapse; width: 100%; margin-top: 10px; }
+        th, td { border: 1px solid #ccc; padding: 8px 12px; text-align: left; }
+        th { background-color: #f4f4f4; }
+        button { padding: 8px 16px; cursor: pointer; font-size: 14px; }
+        form { margin-bottom: 20px; }
     </style>
 </head>
 <body>
     <h1>Meeting/Lecture Summary</h1>
 
-    <a href="/download">
-        <button>Download Report</button>
-    </a>
+    <form action="/upload" method="post" enctype="multipart/form-data">
+        <input type="file" name="audio_file" accept="audio/*" required>
+        <button type="submit">Upload & Process</button>
+    </form>
 
-    <h2>Summary</h2>
-    <p>{{ summary }}</p>
+    {% if summary %}
+        <a href="/download"><button>Download Report</button></a>
 
-    <h2>Action Items</h2>
-    {% if action_items %}
-    <table>
-        <tr>
-            <th>Task</th>
-            <th>Owner</th>
-            <th>Deadline</th>
-        </tr>
-        {% for item in action_items %}
-        <tr>
-            <td>{{ item.task }}</td>
-            <td>{{ item.owner }}</td>
-            <td>{{ item.deadline }}</td>
-        </tr>
-        {% endfor %}
-    </table>
+        <h2>Summary</h2>
+        <p>{{ summary }}</p>
+
+        <h2>Action Items</h2>
+        {% if action_items %}
+        <table>
+            <tr><th>Task</th><th>Owner</th><th>Deadline</th></tr>
+            {% for item in action_items %}
+            <tr>
+                <td>{{ item.task }}</td>
+                <td>{{ item.owner }}</td>
+                <td>{{ item.deadline }}</td>
+            </tr>
+            {% endfor %}
+        </table>
+        {% else %}
+        <p>No action items detected.</p>
+        {% endif %}
     {% else %}
-    <p>No action items detected.</p>
+        <p>Upload an audio file to get started.</p>
     {% endif %}
 </body>
 </html>
