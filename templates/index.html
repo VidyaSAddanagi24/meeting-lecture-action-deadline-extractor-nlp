@@ -2,7 +2,7 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <title>Meeting Summarizer</title>
+   <title>SessionScribe</title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <style>
         * { box-sizing: border-box; }
@@ -26,6 +26,7 @@
             color: #636e72;
             margin-bottom: 30px;
             font-size: 14px;
+            text-align:center;
         }
 
         .card {
@@ -146,11 +147,14 @@
             padding: 50px 20px;
             color: #b2bec3;
         }
+        h1{
+            text-align:center;
+        }
     </style>
 </head>
 <body>
-    <h1>📋 Meeting/Lecture Summarizer</h1>
-    <p class="subtitle">Upload audio and get an instant summary with action items</p>
+   <h1>SessionScribe</h1>
+<p class="subtitle">Automated summaries and action items for meetings and lectures</p>
 
     <div class="card">
         <form action="/upload" method="post" enctype="multipart/form-data">
@@ -166,12 +170,12 @@
 
     {% if summary %}
         <div class="card">
-            <h2>📝 Summary</h2>
+            <h2>Summary</h2>
             <p class="summary-text">{{ summary }}</p>
         </div>
 
         <div class="card">
-            <h2>✅ Action Items</h2>
+            <h2> Action Items</h2>
             {% if action_items %}
             <table>
                 <tr><th>Task</th><th>Owner</th><th>Deadline</th></tr>
