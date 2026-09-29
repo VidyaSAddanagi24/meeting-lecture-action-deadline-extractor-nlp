@@ -1,47 +1,196 @@
+
 <!DOCTYPE html>
 <html>
 <head>
     <title>Meeting Summarizer</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <style>
-        body { font-family: Arial, sans-serif; max-width: 800px; margin: 40px auto; padding: 0 20px; }
-        table { border-collapse: collapse; width: 100%; margin-top: 10px; }
-        th, td { border: 1px solid #ccc; padding: 8px 12px; text-align: left; }
-        th { background-color: #f4f4f4; }
-        button { padding: 8px 16px; cursor: pointer; font-size: 14px; }
-        form { margin-bottom: 20px; }
+        * { box-sizing: border-box; }
+
+        body {
+            font-family: 'Segoe UI', Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 40px 20px;
+            background: #f5f6fa;
+            color: #2d3436;
+        }
+
+        h1 {
+            font-size: 28px;
+            margin-bottom: 5px;
+            color: #1e1e2e;
+        }
+
+        .subtitle {
+            color: #636e72;
+            margin-bottom: 30px;
+            font-size: 14px;
+        }
+
+        .card {
+            background: white;
+            border-radius: 12px;
+            padding: 24px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+        }
+
+        .upload-row {
+            display: flex;
+            gap: 12px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        input[type="file"] {
+            flex: 1;
+            padding: 8px;
+            border: 1px solid #dfe4ea;
+            border-radius: 8px;
+            background: #fafbfc;
+            font-size: 14px;
+        }
+
+        button {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 8px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.2s ease;
+        }
+
+        .btn-primary {
+            background: #6c5ce7;
+            color: white;
+        }
+        .btn-primary:hover { background: #5a4bd1; }
+
+        .btn-secondary {
+            background: #00b894;
+            color: white;
+        }
+        .btn-secondary:hover { background: #00a382; }
+
+        h2 {
+            font-size: 18px;
+            margin-top: 0;
+            margin-bottom: 12px;
+            color: #1e1e2e;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .summary-text {
+            line-height: 1.6;
+            color: #2d3436;
+            font-size: 15px;
+        }
+
+        table {
+            border-collapse: collapse;
+            width: 100%;
+        }
+
+        th {
+            text-align: left;
+            padding: 10px 12px;
+            background: #f1f2f6;
+            font-size: 13px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            color: #636e72;
+            border-bottom: 2px solid #dfe4ea;
+        }
+
+        td {
+            padding: 12px;
+            border-bottom: 1px solid #f1f2f6;
+            font-size: 14px;
+        }
+
+        tr:last-child td { border-bottom: none; }
+
+        .owner-tag {
+            display: inline-block;
+            background: #dfe6ff;
+            color: #4834d4;
+            padding: 3px 10px;
+            border-radius: 12px;
+            font-size: 13px;
+            font-weight: 600;
+        }
+
+        .deadline-tag {
+            display: inline-block;
+            background: #ffe8d6;
+            color: #d35400;
+            padding: 3px 10px;
+            border-radius: 12px;
+            font-size: 13px;
+            font-weight: 600;
+        }
+
+        .empty-state {
+            text-align: center;
+            color: #b2bec3;
+            padding: 30px;
+            font-size: 14px;
+        }
+
+        .placeholder-card {
+            text-align: center;
+            padding: 50px 20px;
+            color: #b2bec3;
+        }
     </style>
 </head>
 <body>
-    <h1>Meeting/Lecture Summary</h1>
+    <h1>📋 Meeting/Lecture Summarizer</h1>
+    <p class="subtitle">Upload audio and get an instant summary with action items</p>
 
-    <form action="/upload" method="post" enctype="multipart/form-data">
-        <input type="file" name="audio_file" accept="audio/*" required>
-        <button type="submit">Upload & Process</button>
-    </form>
+    <div class="card">
+        <form action="/upload" method="post" enctype="multipart/form-data">
+            <div class="upload-row">
+                <input type="file" name="audio_file" accept="audio/*" required>
+                <button type="submit" class="btn-primary">Upload & Process</button>
+                {% if summary %}
+                <a href="/download"><button type="button" class="btn-secondary">⬇ Download Report</button></a>
+                {% endif %}
+            </div>
+        </form>
+    </div>
 
     {% if summary %}
-        <a href="/download"><button>Download Report</button></a>
+        <div class="card">
+            <h2>📝 Summary</h2>
+            <p class="summary-text">{{ summary }}</p>
+        </div>
 
-        <h2>Summary</h2>
-        <p>{{ summary }}</p>
-
-        <h2>Action Items</h2>
-        {% if action_items %}
-        <table>
-            <tr><th>Task</th><th>Owner</th><th>Deadline</th></tr>
-            {% for item in action_items %}
-            <tr>
-                <td>{{ item.task }}</td>
-                <td>{{ item.owner }}</td>
-                <td>{{ item.deadline }}</td>
-            </tr>
-            {% endfor %}
-        </table>
-        {% else %}
-        <p>No action items detected.</p>
-        {% endif %}
+        <div class="card">
+            <h2>✅ Action Items</h2>
+            {% if action_items %}
+            <table>
+                <tr><th>Task</th><th>Owner</th><th>Deadline</th></tr>
+                {% for item in action_items %}
+                <tr>
+                    <td>{{ item.task }}</td>
+                    <td><span class="owner-tag">{{ item.owner }}</span></td>
+                    <td><span class="deadline-tag">{{ item.deadline }}</span></td>
+                </tr>
+                {% endfor %}
+            </table>
+            {% else %}
+            <div class="empty-state">No action items detected in this recording.</div>
+            {% endif %}
+        </div>
     {% else %}
-        <p>Upload an audio file to get started.</p>
+        <div class="card placeholder-card">
+            🎙️ Upload an audio file above to generate your summary and action items
+        </div>
     {% endif %}
 </body>
 </html>
