@@ -1,0 +1,4 @@
+sample_id,title,mode,gold_count,pred_count,matched_count,missed_count,extra_count,rouge1,rouge2,rougeL
+sample_01,Product Launch Meeting,meeting,3,3,3,0,0,0.7059,0.6122,0.7059
+sample_02,Database & Security Sync,meeting,3,3,3,0,0,,,
+sample_03,Neural Networks Lecture,lecture,2,1,1,1,0,,,

@@ -1,5 +1,10 @@
 .venv/
 __pycache__/
-*.pyc
 uploads/
 transcript_cache.txt
+action_items.json
+*.db
+data/user_runs/
+node_modules/
+frontend/dist/
+.env

@@ -1,0 +1,98 @@
+{
+  "note": "Demo data only: too small for conclusions",
+  "samples": [
+    {
+      "id": "sample_01",
+      "title": "Product Launch Meeting",
+      "mode": "meeting",
+      "meeting_date": "2026-11-16",
+      "transcript": "We decided to launch in November. John will send the report tomorrow. Sarah should review the slides by November 30th. Can you update the budget by Friday, Mike?",
+      "reference_summary": "The team decided to launch the product in November. John will send the report tomorrow, Sarah will review the slides by November 30th, and Mike must update the budget by Friday.",
+      "decisions": [
+        "We decided to launch in November."
+      ],
+      "concepts": [],
+      "action_items": [
+        {
+          "task": "Send the report tomorrow.",
+          "owner": "John",
+          "deadline_iso": "2026-11-17",
+          "priority": "High"
+        },
+        {
+          "task": "Review the slides by November 30th.",
+          "owner": "Sarah",
+          "deadline_iso": "2026-11-30",
+          "priority": "Medium"
+        },
+        {
+          "task": "Update the budget by Friday.",
+          "owner": "Mike",
+          "deadline_iso": "2026-11-20",
+          "priority": "Medium"
+        }
+      ]
+    },
+    {
+      "id": "sample_02",
+      "title": "Database & Security Sync",
+      "mode": "meeting",
+      "meeting_date": "2026-11-16",
+      "transcript": "We agreed to migrate the database engine. Alex must patch the critical security vulnerability immediately today. David will update the API documentation whenever you can next month. Lisa needs to deploy the staging cluster by November 18th.",
+      "reference_summary": null,
+      "decisions": [
+        "We agreed to migrate the database engine."
+      ],
+      "concepts": [],
+      "action_items": [
+        {
+          "task": "Patch the critical security vulnerability immediately today.",
+          "owner": "Alex",
+          "deadline_iso": "2026-11-16",
+          "priority": "High"
+        },
+        {
+          "task": "Deploy the staging cluster by November 18th.",
+          "owner": "Lisa",
+          "deadline_iso": "2026-11-18",
+          "priority": "High"
+        },
+        {
+          "task": "Update the API documentation whenever you can next month.",
+          "owner": "David",
+          "deadline_iso": null,
+          "priority": "Low"
+        }
+      ]
+    },
+    {
+      "id": "sample_03",
+      "title": "Neural Networks Lecture",
+      "mode": "lecture",
+      "meeting_date": "2026-11-16",
+      "transcript": "Today we explored convolutional neural networks and feature extraction in image classification. Students will submit programming assignment 3 by November 25th. Please prepare for the mid-term quiz next Monday. Neural networks learn hierarchical spatial representations through convolutional filters.",
+      "reference_summary": null,
+      "decisions": [],
+      "concepts": [
+        "convolutional neural networks",
+        "feature extraction",
+        "image classification",
+        "neural networks"
+      ],
+      "action_items": [
+        {
+          "task": "Students will submit programming assignment 3 by November 25th.",
+          "owner": "Students",
+          "deadline_iso": "2026-11-25",
+          "priority": "Medium"
+        },
+        {
+          "task": "Please prepare for the mid-term quiz next Monday.",
+          "owner": "Students",
+          "deadline_iso": "2026-11-23",
+          "priority": "Medium"
+        }
+      ]
+    }
+  ]
+}
