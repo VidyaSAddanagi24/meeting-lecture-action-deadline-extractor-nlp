@@ -48,6 +48,9 @@ export default function App() {
   );
   const [transcript, setTranscript] = useState("");
   const [mediaFile, setMediaFile] = useState(null);
+  const [speakers, setSpeakers] = useState(false);
+  const [numSpeakers, setNumSpeakers] = useState(2);
+  const [speakerNames, setSpeakerNames] = useState("");
 
   const [isProcessing, setIsProcessing] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -209,6 +212,9 @@ export default function App() {
 
     try {
       const nextResult = await submitProcessForm({
+        speakers,
+        numSpeakers,
+        speakerNames,
         mode,
         meetingDate,
         transcript,
@@ -280,6 +286,12 @@ export default function App() {
             onSubmit={handleSubmit}
             onToast={addToast}
             transcriptRef={transcriptRef}
+            speakers={speakers}
+	    onSpeakersChange={setSpeakers}
+	    numSpeakers={numSpeakers}
+            onNumSpeakersChange={setNumSpeakers}
+	    speakerNames={speakerNames}
+            onSpeakerNamesChange={setSpeakerNames}
           />
 
           {/* Skeleton loader during processing */}

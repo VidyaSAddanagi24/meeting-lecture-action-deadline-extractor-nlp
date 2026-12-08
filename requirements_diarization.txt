@@ -1,0 +1,2 @@
+# Optional: speaker identification. Installs PyTorch, so it is a large download (a few GB).
+pyannote.audio

@@ -72,22 +72,42 @@ export function getMediaUrl(filename) {
  * Uses XMLHttpRequest to track real upload progress and parses the updated
  * #initial-state embedded in the redirected GET / response.
  */
+
+
 export function submitProcessForm({
   mode,
   meetingDate,
   transcript,
   mediaFile,
+  speakers,
+  numSpeakers,
+  speakerNames,
   onUploadProgress,
 }) {
   return new Promise((resolve, reject) => {
     const formData = new FormData();
     formData.append("mode", mode === "lecture" ? "lecture" : "meeting");
+
     if (meetingDate) {
       formData.append("meeting_date", meetingDate);
     }
+
     formData.append("transcript", transcript || "");
+
     if (mediaFile) {
       formData.append("media_file", mediaFile);
+    }
+
+    if (mode === "meeting") {
+      formData.append("speakers", speakers ? "1" : "0");
+
+      if (speakers) {
+        formData.append("num_speakers", String(numSpeakers || 2));
+
+        if (speakerNames?.trim()) {
+          formData.append("speaker_names", speakerNames.trim());
+        }
+      }
     }
 
     const xhr = new XMLHttpRequest();
@@ -109,8 +129,10 @@ export function submitProcessForm({
             "text/html"
           );
           const stateEl = doc.getElementById("initial-state");
+
           if (stateEl && stateEl.textContent) {
             const raw = stateEl.textContent.trim();
+
             if (raw && !raw.startsWith("{{")) {
               resolve(JSON.parse(raw));
               return;
@@ -119,6 +141,7 @@ export function submitProcessForm({
         } catch {
           // Fallback to full reload if HTML parsing fails
         }
+
         window.location.href = "/";
         resolve(null);
       } else if (xhr.status === 413) {

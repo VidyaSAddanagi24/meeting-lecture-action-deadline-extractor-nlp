@@ -1,17 +1,44 @@
 
-import os
-from dotenv import load_dotenv
-from pyannote.audio import Pipeline
+import sys
+from diarize import diarize, rename
 
-load_dotenv()
+if len(sys.argv) < 2:
+    print("Usage: python test_diarization.py <audio_file>")
+    sys.exit(1)
 
-token = os.getenv("HF_TOKEN")
+audio_path = sys.argv[1]
 
-print("Loading speaker diarization model...")
+try:
+    print("\nMeetLens: Starting speaker identification...\n")
 
-pipeline = Pipeline.from_pretrained(
-    "pyannote/speaker-diarization-3.1",
-    token=token
-)
+    turns = diarize(audio_path)
 
-print("Speaker diarization model loaded successfully!")
+    if not turns:
+        print("No speakers detected.")
+        sys.exit(0)
+
+    formatted = [
+        {
+            "speaker": speaker,
+            "start": start,
+            "end": end
+        }
+        for start, end, speaker in turns
+    ]
+
+    results = rename(formatted)
+
+    print("\n========== SPEAKER DIARIZATION ==========\n")
+
+    for turn in results:
+        print(
+            f'{turn["speaker"]} | '
+            f'{turn["start"]:.2f}s - '
+            f'{turn["end"]:.2f}s'
+        )
+
+    print("\nTotal speaker turns:", len(results))
+    print("Unique speakers:", len(set(t["speaker"] for t in results)))
+
+except Exception as e:
+    print("\nDIARIZATION FAILED:", str(e))
