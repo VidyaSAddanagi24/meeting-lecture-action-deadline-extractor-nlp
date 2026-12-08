@@ -67,6 +67,55 @@ export function getMediaUrl(filename) {
   return `/media/${encodeURIComponent(filename)}`;
 }
 
+export async function getHistory(search = "", mode = "") {
+  const params = new URLSearchParams();
+
+  if (search) params.set("search", search);
+  if (mode) params.set("mode", mode);
+
+  const response = await fetch(`/api/history?${params}`);
+
+  if (!response.ok) {
+    throw new Error("Failed to load search history.");
+  }
+
+  return response.json();
+}
+
+export async function openHistory(id) {
+  const response = await fetch(`/api/history/${id}`);
+
+  if (!response.ok) {
+    throw new Error("Failed to open this report.");
+  }
+
+  return response.json();
+}
+
+export async function deleteHistory(id) {
+  const response = await fetch(`/api/history/${id}`, {
+    method: "DELETE",
+  });
+
+  if (!response.ok) {
+    throw new Error("Failed to delete this report.");
+  }
+
+  return response.json();
+}
+
+export async function clearHistory() {
+  const response = await fetch("/api/history", {
+    method: "DELETE",
+  });
+
+  if (!response.ok) {
+    throw new Error("Failed to clear history.");
+  }
+
+  return response.json();
+}
+
 /**
  * Submit recording or transcript to the existing Flask POST /process route.
  * Uses XMLHttpRequest to track real upload progress and parses the updated

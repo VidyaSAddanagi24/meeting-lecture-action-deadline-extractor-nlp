@@ -4,8 +4,14 @@ import { getMediaUrl, isAudioFile } from "../api/meetlens";
 
 export default function SummarySection({ result }) {
   const playerRef = useRef(null);
-  const summary = result.summary || [];
-  const detailed = result.detailed || [];
+  const summary = Array.isArray(result.summary)
+    ? result.summary
+    : [];
+
+  const detailed = Array.isArray(result.detailed)
+    ? result.detailed
+    : [];
+
   const isMeeting = result.mode === "meeting";
 
   const sameSummary =
@@ -16,7 +22,7 @@ export default function SummarySection({ result }) {
     const player = playerRef.current;
     if (!player || seconds == null) return;
     player.currentTime = Number(seconds);
-    player.play().catch(() => {});
+    player.play().catch(() => { });
   }
 
   return (

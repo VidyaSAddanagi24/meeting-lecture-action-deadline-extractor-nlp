@@ -2,12 +2,12 @@ import {
   LayoutDashboard,
   Users,
   GraduationCap,
+  History,
   Mic,
   BookOpen,
   ShieldCheck,
   X,
 } from "lucide-react";
-
 export default function Sidebar({
   activeNav,
   onSelectNav,
@@ -20,6 +20,12 @@ export default function Sidebar({
       label: "Dashboard",
       icon: LayoutDashboard,
       description: "Overview & workspace",
+    },
+    {
+      id: "history",
+      label: "Search History",
+      icon: History,
+      description: "Find previous meetings & lectures",
     },
     {
       id: "meeting",
@@ -46,9 +52,8 @@ export default function Sidebar({
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-200 bg-white transition-transform duration-200 ease-out dark:border-slate-800 dark:bg-slate-900 lg:static lg:translate-x-0 ${
-          mobileOpen ? "translate-x-0" : "-translate-x-full"
-        }`}
+        className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-slate-200 bg-white transition-transform duration-200 ease-out dark:border-slate-800 dark:bg-slate-900 lg:static lg:translate-x-0 ${mobileOpen ? "translate-x-0" : "-translate-x-full"
+          }`}
         aria-label="Primary navigation"
       >
         {/* Brand */}
@@ -100,18 +105,16 @@ export default function Sidebar({
                   onSelectNav(item.id);
                   onCloseMobile();
                 }}
-                className={`group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${
-                  isActive
-                    ? "bg-indigo-50 text-indigo-950 dark:bg-indigo-950/60 dark:text-indigo-200"
-                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-100"
-                }`}
+                className={`group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors ${isActive
+                  ? "bg-indigo-50 text-indigo-950 dark:bg-indigo-950/60 dark:text-indigo-200"
+                  : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-100"
+                  }`}
               >
                 <Icon
-                  className={`h-4.5 w-4.5 shrink-0 ${
-                    isActive
-                      ? "text-violet-600 dark:text-violet-400"
-                      : "text-slate-400 group-hover:text-slate-600 dark:text-slate-500 dark:group-hover:text-slate-300"
-                  }`}
+                  className={`h-4.5 w-4.5 shrink-0 ${isActive
+                    ? "text-violet-600 dark:text-violet-400"
+                    : "text-slate-400 group-hover:text-slate-600 dark:text-slate-500 dark:group-hover:text-slate-300"
+                    }`}
                 />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-sm font-semibold">

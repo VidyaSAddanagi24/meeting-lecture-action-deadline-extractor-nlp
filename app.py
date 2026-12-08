@@ -3,8 +3,10 @@
 import time 
 import csv
 import hashlib
+import json
 import os
 import re
+import sqlite3
 import uuid
 import warnings
 from bisect import bisect_right
@@ -46,6 +48,71 @@ ALLOWED = {
 
 state = {"r": None}
 _model = {"m": None}
+
+DB_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "meetlens_history.db"
+)
+
+
+def get_history_connection():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_history_db():
+    with get_history_connection() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                meeting_date TEXT,
+                created_at TEXT NOT NULL,
+                search_text TEXT,
+                result_json TEXT NOT NULL
+            )
+        """)
+
+
+def save_history(result):
+    title = (
+        os.path.basename(result.get("media") or "")
+        or str(result.get("transcript", ""))[:70].strip()
+        or "Untitled report"
+    )
+
+    search_text = " ".join([
+        str(title),
+        str(result.get("mode", "")),
+        str(result.get("meeting_date", "")),
+        str(result.get("transcript", "")),
+        json.dumps(result.get("summary", []), ensure_ascii=False),
+        json.dumps(result.get("detailed", []), ensure_ascii=False)
+    ])
+
+    with get_history_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO history (
+                title, mode, meeting_date,
+                created_at, search_text, result_json
+            )
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                title,
+                result.get("mode", "meeting"),
+                result.get("meeting_date", ""),
+                datetime.now().isoformat(timespec="seconds"),
+                search_text,
+                json.dumps(result, ensure_ascii=False)
+            )
+        )
+
+
+init_history_db()
 
 
 # ---------- speech to text ----------
@@ -1005,11 +1072,83 @@ def process():
             r["flashcards"],
             pool
         )
+    try:
+        save_history(r)
+    except Exception as e:
+        print(f"History save failed: {e}", flush=True)
 
     state["r"] = r
 
-    return redirect(url_for("home"))
+    return redirect(url_for("home"))      
 
+@app.get("/api/history")
+def get_history():
+    search = request.args.get("search", "").strip()
+    mode = request.args.get("mode", "").strip()
+
+    query = """
+        SELECT id, title, mode, meeting_date, created_at
+        FROM history
+        WHERE 1=1
+    """
+    params = []
+
+    if search:
+        query += " AND search_text LIKE ?"
+        params.append(f"%{search}%")
+
+    if mode in ("meeting", "lecture"):
+        query += " AND mode = ?"
+        params.append(mode)
+
+    query += " ORDER BY id DESC"
+
+    with get_history_connection() as conn:
+        rows = conn.execute(query, params).fetchall()
+
+    return {
+        "history": [dict(row) for row in rows]
+    }
+
+
+@app.get("/api/history/<int:history_id>")
+def open_history(history_id):
+    with get_history_connection() as conn:
+        row = conn.execute(
+            "SELECT result_json FROM history WHERE id = ?",
+            (history_id,)
+        ).fetchone()
+
+    if row is None:
+        return {"error": "History record not found"}, 404
+
+    result = json.loads(row["result_json"])
+    state["r"] = result
+
+    return {"result": result}
+
+
+@app.delete("/api/history/<int:history_id>")
+def delete_history(history_id):
+    with get_history_connection() as conn:
+        cursor = conn.execute(
+            "DELETE FROM history WHERE id = ?",
+            (history_id,)
+        )
+
+    if cursor.rowcount == 0:
+        return {"error": "History record not found"}, 404
+
+    return {"message": "History record deleted"}
+
+
+@app.delete("/api/history")
+def clear_history():
+    with get_history_connection() as conn:
+        conn.execute("DELETE FROM history")
+
+    return {"message": "History cleared"}
+   
 
 @app.get("/export/<kind>")
 def export(kind):
