@@ -1,51 +1,39 @@
-# MeetLens NLP Evaluation Report
+# NLP evaluation
 
-- **Gold Dataset:** `data\nlp_gold.json`
-- **Evaluated Samples:** 3
-- **Evaluation Timestamp:** 2026-11-24 20:59:46
+Samples: 3   Match threshold: 0.7
 
-## Overall Metrics
+## Action items
 
-| Metric | Value | Details |
+| Metric | Value |
+|---|---|
+| Precision | 1.000 |
+| Recall | 0.875 |
+| F1 | 0.933 |
+| Owner accuracy (matched items) | 1.000 |
+| Deadline accuracy (exact date) | 0.857 |
+| Priority accuracy | 1.000 |
+
+### Priority confusion (gold to predicted)
+
+| Gold | Predicted | Count |
 |---|---|---|
-| **Task Precision** | `1.0000` | 7 / 7 predicted |
-| **Task Recall** | `0.8750` | 7 / 8 gold |
-| **Task F1 Score** | `0.9333` | Harmonic mean |
-| **Owner Accuracy** | `1.0000` | 7 / 7 matched |
-| **Deadline Accuracy** | `0.8571` | 6 / 7 matched |
-| **Priority Accuracy** | `1.0000` | 7 / 7 matched |
-| **ROUGE-1 F1** | `0.7059` | Summary unigram overlap |
-| **ROUGE-2 F1** | `0.6122` | Summary bigram overlap |
-| **ROUGE-L F1** | `0.7059` | Longest common subsequence |
+| High | High | 3 |
+| Low | Low | 1 |
+| Medium | Medium | 3 |
 
-## Priority Confusion Table
+## Summaries (ROUGE F1, mean)
 
-| Gold \ Predicted | High | Medium | Low |
-|---|---|---|---|
-| **High** | 3 | 0 | 0 |
-| **Medium** | 0 | 3 | 0 |
-| **Low** | 0 | 0 | 1 |
+| Metric | Score |
+|---|---|
+| rouge1 | 0.533 |
+| rouge2 | 0.372 |
+| rougeL | 0.533 |
 
-## Per-Sample Breakdown
+## Missed and extra items
 
-| Sample ID | Title | Mode | Gold | Pred | Matched | Missed | Extra | ROUGE-1 | ROUGE-L |
-|---|---|---|---|---|---|---|---|---|---|
-| `sample_01` | Product Launch Meeting | meeting | 3 | 3 | 3 | 0 | 0 | 0.706 | 0.706 |
-| `sample_02` | Database & Security Sync | meeting | 3 | 3 | 3 | 0 | 0 | N/A | N/A |
-| `sample_03` | Neural Networks Lecture | lecture | 2 | 1 | 1 | 1 | 0 | N/A | N/A |
-
-## Extraction Diagnostics (Missed & Extra Items)
-
-### sample_01: Product Launch Meeting
-- *No missed items.*
-- *No extra items.*
-
-### sample_02: Database & Security Sync
-- *No missed items.*
-- *No extra items.*
-
-### sample_03: Neural Networks Lecture
-**Missed Gold Items:**
-- `Please prepare for the mid-term quiz next Monday.` (Owner: Students, Deadline: 2026-11-23, Priority: Medium)
-- *No extra items.*
-
+```
+sample_01: matched 3, missed 0, extra 0
+sample_02: matched 3, missed 0, extra 0
+sample_03: matched 1, missed 1, extra 0
+    MISSED: Students: Please prepare for the mid-term quiz next Monday.
+```

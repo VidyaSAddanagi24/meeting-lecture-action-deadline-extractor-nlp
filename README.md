@@ -9,12 +9,21 @@ MeetLens is an intelligent meeting and lecture summarization web application pow
 - **Dual-Mode Processing**:
   - **Meeting Mode**: Extracts key decisions and action items assigned to individuals with calculated deadlines and priority ratings.
   - **Lecture Mode**: Extracts key academic concepts and assignment/exam deadlines for students.
+- **AI LLM & Hybrid Summarization**:
+  - **Local Rules (spaCy)**: Fast, 100% offline rule-based extractive summarization and NER.
+  - **Ollama Local LLM**: Run private, local open-source models (`llama3.2`, `mistral`) completely offline.
+  - **Google Gemini & OpenAI Cloud AI**: Abstractive executive summaries and intelligent decision/action item extraction (`gemini-1.5-flash`, `gpt-4o-mini`).
+  - **Graceful Auto-Fallback**: If cloud API quota or connectivity is interrupted, MeetLens automatically falls back to local rules without interrupting user workflow.
 - **Whisper Speech-to-Text**: Converts spoken audio/video into timestamped transcripts.
 - **Rule-Based & Entity Extraction**:
   - Named Entity Recognition (NER) for owner identification (`spaCy`).
   - Relative and absolute date resolution anchored to the meeting date (`dateparser`).
   - Heuristic urgency detection (keywords and proximity to deadline).
-- **Interactive Action Items Table**: Edit tasks, owners, deadlines, and priorities directly from the browser.
+- **Interactive Action Items Table**: Edit tasks, owners, deadlines, and priorities directly from the browser with auto-saving.
+- **Real Google Calendar Sync**:
+  - 1-click OAuth 2.0 PKCE synchronization to your primary Google Calendar or a dedicated "MeetLens" calendar.
+  - Deduplication via deterministic `meetlensId` private event properties.
+  - Priority-based color-coding (High=Red, Medium=Yellow, Low=Green).
 - **Multi-Format Export**:
   - PDF document with formatted sections (`fpdf2`).
   - Word document (`.docx` via `python-docx`).

@@ -1,431 +1,222 @@
-"""
-MeetLens - NLP Evaluation CLI.
-Evaluates extraction of action items, decisions, concepts, and summaries against gold standards.
-"""
+"""eval_nlp.py: evaluates action-item extraction and summaries against a hand-labeled gold file.
 
+Usage:  python eval_nlp.py [path to gold json]      (default: data/nlp_gold.json)
+
+Gold file format:
+{"samples": [{"id": "s1", "mode": "meeting" or "lecture", "meeting_date": "YYYY-MM-DD",
+              "transcript": "...", "reference_summary": "... (optional)",
+              "action_items": [{"task": "...", "owner": "...",
+                                "deadline_iso": "YYYY-MM-DD" or null,
+                                "priority": "High" or "Medium" or "Low"}]}]}
+
+Outputs: printed results, reports/nlp_eval.md and reports/nlp_eval.csv"""
 import csv
-from datetime import datetime
-import difflib
 import json
 import os
-from pathlib import Path
 import re
-import string
 import sys
+from collections import Counter
+from datetime import datetime
+from difflib import SequenceMatcher
 
-# Import NLP extraction functions from app.py
-from app import (
-    extract_action_items,
-    extract_assignment_deadlines,
-    extract_decisions,
-    extract_key_concepts,
-    summarize_points,
-    detect_priority
-)
+MATCH_THRESHOLD = 0.70   # text similarity needed to count a task as matched
+PRIORITIES = ("High", "Medium", "Low")
 
 
-def normalize_task_for_matching(task: str, owner: str = "") -> str:
-    """
-    Normalizes task string for fuzzy SequenceMatcher comparison:
-    - Lowercase
-    - Strip owner name
-    - Strip punctuation
-    - Collapse whitespace
-    """
-    if not task:
-        return ""
-    text = task.lower()
-    if owner:
-        text = re.sub(rf"\b{re.escape(owner.lower())}\b", "", text)
-    text = text.translate(str.maketrans("", "", string.punctuation))
-    text = re.sub(r"\s+", " ", text).strip()
-    return text
+# ---- ADAPTER: edit these two functions if your code lives elsewhere ----
+def predict_items(transcript, mode, date_str):
+    d = datetime.strptime(date_str, "%Y-%m-%d")
+    if mode == "meeting":
+        from nlp_actions import extract_action_items
+        return extract_action_items(transcript, d)
+    from app import lecture_deadlines
+    return lecture_deadlines(transcript, d)
 
 
-def match_action_items(pred_items, gold_items, threshold=0.70):
-    """
-    Greedy best-first one-to-one matching between predicted and gold action items.
-    Matching criteria: difflib.SequenceMatcher.ratio() >= threshold on normalized task text.
-
-    Returns:
-        matched_pairs: list of tuples (pred_dict, gold_dict, similarity_score)
-        unmatched_preds: list of pred_dicts with no gold match
-        unmatched_golds: list of gold_dicts with no pred match
-    """
-    candidates = []
-    for p_idx, p in enumerate(pred_items):
-        norm_p = normalize_task_for_matching(p.get("task", ""), p.get("owner", ""))
-        for g_idx, g in enumerate(gold_items):
-            norm_g = normalize_task_for_matching(g.get("task", ""), g.get("owner", ""))
-            score = difflib.SequenceMatcher(None, norm_p, norm_g).ratio()
-            if score >= threshold:
-                candidates.append((score, p_idx, g_idx))
-
-    # Best first
-    candidates.sort(key=lambda x: x[0], reverse=True)
-
-    matched_pairs = []
-    matched_p_idx = set()
-    matched_g_idx = set()
-
-    for score, p_idx, g_idx in candidates:
-        if p_idx not in matched_p_idx and g_idx not in matched_g_idx:
-            matched_p_idx.add(p_idx)
-            matched_g_idx.add(g_idx)
-            matched_pairs.append((pred_items[p_idx], gold_items[g_idx], score))
-
-    unmatched_preds = [p for i, p in enumerate(pred_items) if i not in matched_p_idx]
-    unmatched_golds = [g for j, g in enumerate(gold_items) if j not in matched_g_idx]
-
-    return matched_pairs, unmatched_golds, unmatched_preds
+def predict_summary(transcript):
+    from app import summarize
+    return " ".join(p["text"] for p in summarize(transcript, 2))
+# -------------------------------------------------------------------------
 
 
-def validate_gold_data(data, filepath):
-    """
-    Validates gold JSON structure and schema, printing friendly errors.
-    """
+def validate(data):
+    """Returns a list of readable problems with the gold file (empty list = fine)."""
     errors = []
-    if not isinstance(data, dict):
-        errors.append(f"Root object must be a JSON object (dict), got {type(data).__name__}.")
-        return errors
-
-    samples = data.get("samples")
-    if not isinstance(samples, list):
-        errors.append("Field 'samples' is missing or not a JSON list.")
-        return errors
-
-    for idx, s in enumerate(samples):
-        prefix = f"Sample #{idx + 1}"
+    if not isinstance(data, dict) or not isinstance(data.get("samples"), list) or not data["samples"]:
+        return ['The file must be a JSON object with a non-empty "samples" list.']
+    for i, s in enumerate(data["samples"], 1):
+        tag = f"sample {i} ({s.get('id', '?') if isinstance(s, dict) else '?'})"
         if not isinstance(s, dict):
-            errors.append(f"{prefix}: Item must be a JSON object.")
+            errors.append(f"{tag}: must be an object")
             continue
-
-        s_id = s.get("id")
-        if not s_id or not isinstance(s_id, str):
-            errors.append(f"{prefix}: Missing or invalid 'id'.")
-
-        mode = s.get("mode")
-        if mode not in ("meeting", "lecture"):
-            errors.append(f"{prefix} (id: {s_id}): 'mode' must be 'meeting' or 'lecture', got '{mode}'.")
-
-        mdate = s.get("meeting_date")
-        if not mdate or not isinstance(mdate, str):
-            errors.append(f"{prefix} (id: {s_id}): Missing 'meeting_date'.")
-        else:
-            try:
-                datetime.strptime(mdate, "%Y-%m-%d")
-            except ValueError:
-                errors.append(f"{prefix} (id: {s_id}): 'meeting_date' must be 'YYYY-MM-DD', got '{mdate}'.")
-
-        transcript = s.get("transcript")
-        if not transcript or not isinstance(transcript, str):
-            errors.append(f"{prefix} (id: {s_id}): Missing or empty 'transcript'.")
-
+        for key in ("id", "mode", "meeting_date", "transcript", "action_items"):
+            if key not in s:
+                errors.append(f"{tag}: missing \"{key}\"")
+        if s.get("mode") not in ("meeting", "lecture"):
+            errors.append(f"{tag}: mode must be \"meeting\" or \"lecture\"")
+        try:
+            datetime.strptime(str(s.get("meeting_date")), "%Y-%m-%d")
+        except ValueError:
+            errors.append(f"{tag}: meeting_date must look like 2026-11-16")
         items = s.get("action_items")
         if not isinstance(items, list):
-            errors.append(f"{prefix} (id: {s_id}): 'action_items' must be a list.")
-        else:
-            for item_idx, it in enumerate(items):
-                item_pref = f"{prefix} (id: {s_id}) item #{item_idx + 1}"
-                if not isinstance(it, dict):
-                    errors.append(f"{item_pref}: Must be an object.")
-                    continue
-                if not it.get("task"):
-                    errors.append(f"{item_pref}: Missing 'task'.")
-                if "owner" not in it:
-                    errors.append(f"{item_pref}: Missing 'owner'.")
-                dl = it.get("deadline_iso")
-                if dl is not None:
-                    try:
-                        datetime.strptime(dl, "%Y-%m-%d")
-                    except ValueError:
-                        errors.append(f"{item_pref}: 'deadline_iso' must be YYYY-MM-DD or null, got '{dl}'.")
-                prio = it.get("priority")
-                if prio not in ("High", "Medium", "Low"):
-                    errors.append(f"{item_pref}: 'priority' must be High, Medium, or Low, got '{prio}'.")
-
+            errors.append(f"{tag}: action_items must be a list")
+            continue
+        for j, it in enumerate(items, 1):
+            if not isinstance(it, dict) or not it.get("task") or not it.get("owner"):
+                errors.append(f"{tag}, item {j}: needs \"task\" and \"owner\"")
+                continue
+            if it.get("priority") not in PRIORITIES:
+                errors.append(f"{tag}, item {j}: priority must be High, Medium or Low")
+            iso = it.get("deadline_iso")
+            if iso is not None:
+                try:
+                    datetime.strptime(str(iso), "%Y-%m-%d")
+                except ValueError:
+                    errors.append(f"{tag}, item {j}: deadline_iso must be null or like 2026-11-30")
     return errors
 
 
-def main():
-    gold_path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("data/nlp_gold.json")
+def norm(text, owner=""):
+    """Lowercase, drop punctuation and the owner's name, so wording differences matter less."""
+    text = re.sub(r"[^\w\s]", " ", str(text).lower())
+    if owner:
+        text = re.sub(rf"\b{re.escape(str(owner).lower())}\b", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
 
-    if not gold_path.exists():
-        print(f"Error: Gold file not found at '{gold_path}'.", file=sys.stderr)
-        sys.exit(1)
 
-    try:
-        with open(gold_path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-    except Exception as e:
-        print(f"Error parsing JSON in '{gold_path}': {e}", file=sys.stderr)
-        sys.exit(1)
+def similarity(a, b):
+    return SequenceMatcher(None, a, b).ratio()
 
-    validation_errors = validate_gold_data(data, gold_path)
-    if validation_errors:
-        print(f"\nValidation failed for '{gold_path}' with {len(validation_errors)} error(s):", file=sys.stderr)
-        for err in validation_errors:
-            print(f"  - {err}", file=sys.stderr)
+
+def match_items(gold, pred):
+    """One-to-one greedy matching, best similarity first. Returns (matched, missed, extra)."""
+    pairs = []
+    for gi, g in enumerate(gold):
+        for pi, p in enumerate(pred):
+            sim = similarity(norm(g["task"], g["owner"]), norm(p.get("task", ""), p.get("owner", "")))
+            if sim >= MATCH_THRESHOLD:
+                pairs.append((sim, gi, pi))
+    pairs.sort(reverse=True)
+    used_g, used_p, matched = set(), set(), []
+    for _sim, gi, pi in pairs:
+        if gi in used_g or pi in used_p:
+            continue
+        used_g.add(gi)
+        used_p.add(pi)
+        matched.append((gold[gi], pred[pi]))
+    missed = [g for i, g in enumerate(gold) if i not in used_g]
+    extra = [p for i, p in enumerate(pred) if i not in used_p]
+    return matched, missed, extra
+
+
+def main(path):
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    problems = validate(data)
+    if problems:
+        print("The gold file has problems:")
+        for p in problems:
+            print("  -", p)
         sys.exit(1)
 
     samples = data["samples"]
+    if data.get("note"):
+        print(f"NOTE in file: {data['note']}\n")
     if len(samples) < 10:
-        print(f"[WARN] Only {len(samples)} sample(s) loaded (< 10). Metrics are illustrative and not statistically significant.\n")
+        print(f"NOTE: only {len(samples)} gold samples. Results are indicative, not conclusive.\n")
 
-    # Optional ROUGE scorer
-    rouge_scorer_instance = None
     try:
         from rouge_score import rouge_scorer
-        rouge_scorer_instance = rouge_scorer.RougeScorer(["rouge1", "rouge2", "rougeL"], use_stemmer=True)
+        scorer = rouge_scorer.RougeScorer(["rouge1", "rouge2", "rougeL"], use_stemmer=True)
     except ImportError:
-        print("[INFO] 'rouge-score' not installed. Skipping ROUGE metric calculation.\n")
+        scorer = None
+        print("rouge-score is not installed, so summaries will be skipped (pip install rouge-score).\n")
 
-    total_gold_items = 0
-    total_pred_items = 0
-    total_matched = 0
-
-    owner_correct_count = 0
-    deadline_correct_count = 0
-    priority_correct_count = 0
-
-    confusion_matrix = {
-        "High": {"High": 0, "Medium": 0, "Low": 0},
-        "Medium": {"High": 0, "Medium": 0, "Low": 0},
-        "Low": {"High": 0, "Medium": 0, "Low": 0},
-    }
-
-    sample_reports = []
-    all_rouge1, all_rouge2, all_rougeL = [], [], []
-
-    print("=" * 80)
-    print("NLP EXTRACTION EVALUATION")
-    print("=" * 80)
+    tp = fn = fp = 0
+    owner_ok = date_ok = prio_ok = matched_total = 0
+    confusion = Counter()
+    rouge_rows, per_sample = [], []
+    detail_lines = []
 
     for s in samples:
-        s_id = s["id"]
-        s_title = s.get("title", s_id)
-        mode = s["mode"]
-        dt = datetime.strptime(s["meeting_date"], "%Y-%m-%d")
-        transcript = s["transcript"]
-        gold_items = s.get("action_items", [])
+        pred = predict_items(s["transcript"], s["mode"], s["meeting_date"])
+        matched, missed, extra = match_items(s["action_items"], pred)
 
-        # Run model extraction
-        if mode == "meeting":
-            pred_items = extract_action_items(transcript, dt)
-        else:
-            pred_items = extract_assignment_deadlines(transcript, dt)
+        tp += len(matched)
+        fn += len(missed)
+        fp += len(extra)
+        for g, p in matched:
+            matched_total += 1
+            owner_ok += str(g["owner"]).strip().lower() == str(p.get("owner", "")).strip().lower()
+            date_ok += (g.get("deadline_iso") or None) == (p.get("deadline_iso") or None)
+            prio_ok += g["priority"] == p.get("priority")
+            confusion[(g["priority"], p.get("priority"))] += 1
 
-        matched, missed, extra = match_action_items(pred_items, gold_items)
+        line = f"{s['id']}: matched {len(matched)}, missed {len(missed)}, extra {len(extra)}"
+        print(line)
+        detail_lines.append(line)
+        for g in missed:
+            m = f"    MISSED: {g['owner']}: {g['task']}"
+            print(m)
+            detail_lines.append(m)
+        for p in extra:
+            m = f"    EXTRA : {p.get('owner')}: {p.get('task')}"
+            print(m)
+            detail_lines.append(m)
 
-        total_gold_items += len(gold_items)
-        total_pred_items += len(pred_items)
-        total_matched += len(matched)
+        row = {"id": s["id"], "mode": s["mode"], "gold": len(s["action_items"]), "predicted": len(pred),
+               "matched": len(matched), "missed": len(missed), "extra": len(extra)}
+        if scorer and s.get("reference_summary"):
+            sc = scorer.score(s["reference_summary"], predict_summary(s["transcript"]))
+            scores = {k: v.fmeasure for k, v in sc.items()}
+            rouge_rows.append(scores)
+            row.update({k: round(v, 3) for k, v in scores.items()})
+        per_sample.append(row)
 
-        sample_owner_correct = 0
-        sample_deadline_correct = 0
-        sample_priority_correct = 0
+    precision = tp / (tp + fp) if tp + fp else 0.0
+    recall = tp / (tp + fn) if tp + fn else 0.0
+    f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
 
-        for pred_item, gold_item, score in matched:
-            # Owner accuracy
-            p_owner = pred_item.get("owner", "").strip().lower()
-            g_owner = gold_item.get("owner", "").strip().lower()
-            if p_owner == g_owner:
-                sample_owner_correct += 1
+    md = ["# NLP evaluation", "", f"Samples: {len(samples)}   Match threshold: {MATCH_THRESHOLD}", "",
+          "## Action items", "", "| Metric | Value |", "|---|---|",
+          f"| Precision | {precision:.3f} |", f"| Recall | {recall:.3f} |", f"| F1 | {f1:.3f} |"]
+    print("\n=== ACTION ITEMS ===")
+    print(f"Precision {precision:.3f}   Recall {recall:.3f}   F1 {f1:.3f}")
+    if matched_total:
+        o, d, p = owner_ok / matched_total, date_ok / matched_total, prio_ok / matched_total
+        print(f"Owner accuracy    {o:.3f}  (on matched items)")
+        print(f"Deadline accuracy {d:.3f}  (exact date)")
+        print(f"Priority accuracy {p:.3f}")
+        md += [f"| Owner accuracy (matched items) | {o:.3f} |", f"| Deadline accuracy (exact date) | {d:.3f} |",
+               f"| Priority accuracy | {p:.3f} |", "", "### Priority confusion (gold to predicted)", "",
+               "| Gold | Predicted | Count |", "|---|---|---|"]
+        print("Priority confusion (gold -> predicted):")
+        for (g, p_), n in sorted(confusion.items(), key=lambda x: (str(x[0][0]), str(x[0][1]))):
+            print(f"    {g} -> {p_}: {n}")
+            md.append(f"| {g} | {p_} | {n} |")
 
-            # Exact-date deadline accuracy: null gold matches missing/null prediction
-            g_dl = gold_item.get("deadline_iso")
-            p_dl = pred_item.get("deadline_iso")
-            if g_dl is None or g_dl == "" or g_dl == "null":
-                if p_dl is None or p_dl == "" or p_dl == "Not specified":
-                    sample_deadline_correct += 1
-            else:
-                if p_dl == g_dl:
-                    sample_deadline_correct += 1
+    if rouge_rows:
+        md += ["", "## Summaries (ROUGE F1, mean)", "", "| Metric | Score |", "|---|---|"]
+        print("\n=== SUMMARY (ROUGE F1, mean) ===")
+        for k in ("rouge1", "rouge2", "rougeL"):
+            mean = sum(r[k] for r in rouge_rows) / len(rouge_rows)
+            print(f"{k}: {mean:.3f}")
+            md.append(f"| {k} | {mean:.3f} |")
 
-            # Priority accuracy & confusion
-            p_prio = pred_item.get("priority", "Medium")
-            g_prio = gold_item.get("priority", "Medium")
-            if p_prio in confusion_matrix and g_prio in confusion_matrix:
-                confusion_matrix[g_prio][p_prio] += 1
-            if p_prio == g_prio:
-                sample_priority_correct += 1
+    md += ["", "## Missed and extra items", "", "```"] + detail_lines + ["```"]
 
-        owner_correct_count += sample_owner_correct
-        deadline_correct_count += sample_deadline_correct
-        priority_correct_count += sample_priority_correct
-
-        # ROUGE evaluation on summary
-        r1, r2, rl = None, None, None
-        ref_summary = s.get("reference_summary")
-        if ref_summary and rouge_scorer_instance:
-            short_pts = summarize_points(transcript, num_sentences=3)
-            pred_summary = " ".join(pt["text"] for pt in short_pts)
-            rouge_scores = rouge_scorer_instance.score(ref_summary, pred_summary)
-            r1 = rouge_scores["rouge1"].fmeasure
-            r2 = rouge_scores["rouge2"].fmeasure
-            rl = rouge_scores["rougeL"].fmeasure
-            all_rouge1.append(r1)
-            all_rouge2.append(r2)
-            all_rougeL.append(rl)
-
-        sample_reports.append({
-            "id": s_id,
-            "title": s_title,
-            "mode": mode,
-            "gold_count": len(gold_items),
-            "pred_count": len(pred_items),
-            "matched_count": len(matched),
-            "missed_count": len(missed),
-            "extra_count": len(extra),
-            "rouge1": r1,
-            "rouge2": r2,
-            "rougeL": rl,
-            "missed_items": missed,
-            "extra_items": extra,
-        })
-
-        # Console print per sample
-        print(f"\n[{s_id}] {s_title} ({mode})")
-        print(f"  Gold Items: {len(gold_items)} | Predicted: {len(pred_items)} | Matched: {len(matched)}")
-        if missed:
-            print("  MISSED Items:")
-            for m in missed:
-                print(f"    - Task: '{m.get('task')}' | Owner: {m.get('owner')} | Deadline: {m.get('deadline_iso')} | Priority: {m.get('priority')}")
-        else:
-            print("  MISSED Items: None")
-
-        if extra:
-            print("  EXTRA Items:")
-            for ex in extra:
-                print(f"    - Task: '{ex.get('task')}' | Owner: {ex.get('owner')} | Deadline: {ex.get('deadline_iso')} | Priority: {ex.get('priority')}")
-        else:
-            print("  EXTRA Items: None")
-
-        if r1 is not None:
-            print(f"  ROUGE F1 -> R-1: {r1:.3f}, R-2: {r2:.3f}, R-L: {rl:.3f}")
-
-    # Summary Metrics
-    precision = (total_matched / total_pred_items) if total_pred_items > 0 else 0.0
-    recall = (total_matched / total_gold_items) if total_gold_items > 0 else 0.0
-    f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) > 0 else 0.0
-
-    owner_acc = (owner_correct_count / total_matched) if total_matched > 0 else 0.0
-    deadline_acc = (deadline_correct_count / total_matched) if total_matched > 0 else 0.0
-    priority_acc = (priority_correct_count / total_matched) if total_matched > 0 else 0.0
-
-    mean_r1 = (sum(all_rouge1) / len(all_rouge1)) if all_rouge1 else None
-    mean_r2 = (sum(all_rouge2) / len(all_rouge2)) if all_rouge2 else None
-    mean_rl = (sum(all_rougeL) / len(all_rougeL)) if all_rougeL else None
-
-    print("\n" + "=" * 80)
-    print("OVERALL PERFORMANCE SUMMARY")
-    print("=" * 80)
-    print(f"Task Detection Precision : {precision:.4f} ({total_matched}/{total_pred_items})")
-    print(f"Task Detection Recall    : {recall:.4f} ({total_matched}/{total_gold_items})")
-    print(f"Task Detection F1        : {f1:.4f}")
-    print("-" * 80)
-    print(f"Matched Items Owner Accuracy   : {owner_acc:.4f} ({owner_correct_count}/{total_matched})")
-    print(f"Matched Items Deadline Accuracy: {deadline_acc:.4f} ({deadline_correct_count}/{total_matched})")
-    print(f"Matched Items Priority Accuracy: {priority_acc:.4f} ({priority_correct_count}/{total_matched})")
-    if mean_r1 is not None:
-        print(f"Mean Summary ROUGE-1 F1        : {mean_r1:.4f}")
-        print(f"Mean Summary ROUGE-2 F1        : {mean_r2:.4f}")
-        print(f"Mean Summary ROUGE-L F1        : {mean_rl:.4f}")
-    print("-" * 80)
-    print("Priority Confusion Table (Rows: Gold, Columns: Predicted):")
-    print(f"{'Gold \\ Pred':<12} {'High':<8} {'Medium':<8} {'Low':<8}")
-    for gold_cat in ("High", "Medium", "Low"):
-        row = confusion_matrix[gold_cat]
-        print(f"{gold_cat:<12} {row['High']:<8} {row['Medium']:<8} {row['Low']:<8}")
-    print("=" * 80)
-
-    # Save Markdown report
-    reports_dir = Path("reports")
-    reports_dir.mkdir(parents=True, exist_ok=True)
-    md_path = reports_dir / "nlp_eval.md"
-    csv_path = reports_dir / "nlp_eval.csv"
-
-    with open(md_path, "w", encoding="utf-8") as f:
-        f.write("# MeetLens NLP Evaluation Report\n\n")
-        f.write(f"- **Gold Dataset:** `{gold_path}`\n")
-        f.write(f"- **Evaluated Samples:** {len(samples)}\n")
-        f.write(f"- **Evaluation Timestamp:** {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n\n")
-
-        f.write("## Overall Metrics\n\n")
-        f.write("| Metric | Value | Details |\n")
-        f.write("|---|---|---|\n")
-        f.write(f"| **Task Precision** | `{precision:.4f}` | {total_matched} / {total_pred_items} predicted |\n")
-        f.write(f"| **Task Recall** | `{recall:.4f}` | {total_matched} / {total_gold_items} gold |\n")
-        f.write(f"| **Task F1 Score** | `{f1:.4f}` | Harmonic mean |\n")
-        f.write(f"| **Owner Accuracy** | `{owner_acc:.4f}` | {owner_correct_count} / {total_matched} matched |\n")
-        f.write(f"| **Deadline Accuracy** | `{deadline_acc:.4f}` | {deadline_correct_count} / {total_matched} matched |\n")
-        f.write(f"| **Priority Accuracy** | `{priority_acc:.4f}` | {priority_correct_count} / {total_matched} matched |\n")
-        if mean_r1 is not None:
-            f.write(f"| **ROUGE-1 F1** | `{mean_r1:.4f}` | Summary unigram overlap |\n")
-            f.write(f"| **ROUGE-2 F1** | `{mean_r2:.4f}` | Summary bigram overlap |\n")
-            f.write(f"| **ROUGE-L F1** | `{mean_rl:.4f}` | Longest common subsequence |\n")
-        f.write("\n")
-
-        f.write("## Priority Confusion Table\n\n")
-        f.write("| Gold \\ Predicted | High | Medium | Low |\n")
-        f.write("|---|---|---|---|\n")
-        for g_prio in ("High", "Medium", "Low"):
-            row = confusion_matrix[g_prio]
-            f.write(f"| **{g_prio}** | {row['High']} | {row['Medium']} | {row['Low']} |\n")
-        f.write("\n")
-
-        f.write("## Per-Sample Breakdown\n\n")
-        f.write("| Sample ID | Title | Mode | Gold | Pred | Matched | Missed | Extra | ROUGE-1 | ROUGE-L |\n")
-        f.write("|---|---|---|---|---|---|---|---|---|---|\n")
-        for sr in sample_reports:
-            r1_str = f"{sr['rouge1']:.3f}" if sr['rouge1'] is not None else "N/A"
-            rl_str = f"{sr['rougeL']:.3f}" if sr['rougeL'] is not None else "N/A"
-            f.write(f"| `{sr['id']}` | {sr['title']} | {sr['mode']} | {sr['gold_count']} | {sr['pred_count']} | {sr['matched_count']} | {sr['missed_count']} | {sr['extra_count']} | {r1_str} | {rl_str} |\n")
-        f.write("\n")
-
-        f.write("## Extraction Diagnostics (Missed & Extra Items)\n\n")
-        for sr in sample_reports:
-            f.write(f"### {sr['id']}: {sr['title']}\n")
-            if sr['missed_items']:
-                f.write("**Missed Gold Items:**\n")
-                for it in sr['missed_items']:
-                    f.write(f"- `{it.get('task')}` (Owner: {it.get('owner')}, Deadline: {it.get('deadline_iso')}, Priority: {it.get('priority')})\n")
-            else:
-                f.write("- *No missed items.*\n")
-
-            if sr['extra_items']:
-                f.write("**Extra Predicted Items:**\n")
-                for it in sr['extra_items']:
-                    f.write(f"- `{it.get('task')}` (Owner: {it.get('owner')}, Deadline: {it.get('deadline_iso')}, Priority: {it.get('priority')})\n")
-            else:
-                f.write("- *No extra items.*\n")
-            f.write("\n")
-
-    # Save CSV report
-    with open(csv_path, "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=[
-            "sample_id", "title", "mode", "gold_count", "pred_count",
-            "matched_count", "missed_count", "extra_count",
-            "rouge1", "rouge2", "rougeL"
-        ])
-        writer.writeheader()
-        for sr in sample_reports:
-            writer.writerow({
-                "sample_id": sr["id"],
-                "title": sr["title"],
-                "mode": sr["mode"],
-                "gold_count": sr["gold_count"],
-                "pred_count": sr["pred_count"],
-                "matched_count": sr["matched_count"],
-                "missed_count": sr["missed_count"],
-                "extra_count": sr["extra_count"],
-                "rouge1": round(sr["rouge1"], 4) if sr["rouge1"] is not None else "",
-                "rouge2": round(sr["rouge2"], 4) if sr["rouge2"] is not None else "",
-                "rougeL": round(sr["rougeL"], 4) if sr["rougeL"] is not None else "",
-            })
-
-    print(f"Reports saved to:\n  - {md_path}\n  - {csv_path}\n")
+    os.makedirs("reports", exist_ok=True)
+    with open(os.path.join("reports", "nlp_eval.md"), "w", encoding="utf-8") as f:
+        f.write("\n".join(md))
+    fields = sorted({k for r in per_sample for k in r}, key=lambda k: list(per_sample[0]).index(k)
+                    if k in per_sample[0] else 99)
+    with open(os.path.join("reports", "nlp_eval.csv"), "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=fields)
+        w.writeheader()
+        w.writerows(per_sample)
+    print("\nSaved reports/nlp_eval.md and reports/nlp_eval.csv")
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1] if len(sys.argv) > 1 else os.path.join("data", "nlp_gold.json"))

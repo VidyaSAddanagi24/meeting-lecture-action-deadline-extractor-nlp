@@ -10,6 +10,7 @@ Output: models/action_clf.joblib and reports/classifier_report.txt"""
 import csv
 import os
 import random
+import re
 import sys
 
 import joblib
@@ -19,7 +20,10 @@ from sklearn.metrics import confusion_matrix, precision_recall_fscore_support
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import FeatureUnion, Pipeline
 
-from clf_text import prepare
+
+def prepare(text):
+    """Normalize whitespace before vectorizing."""
+    return re.sub(r"\s+", " ", text).strip()
 
 MODEL_PATH = os.path.join("models", "action_clf.joblib")
 REPORT_PATH = os.path.join("reports", "classifier_report.txt")

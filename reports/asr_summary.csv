@@ -1,0 +1,4 @@
+model,WER,CER_mean,subs,dels,ins,RTF,confidence_mean,load_seconds
+tiny,0.0822,0.0346,44,2,9,0.058,0.687,2.45
+base,0.0389,0.0142,24,0,2,0.092,0.764,1.14
+small,0.0105,0.0018,7,0,0,0.231,0.805,1.62

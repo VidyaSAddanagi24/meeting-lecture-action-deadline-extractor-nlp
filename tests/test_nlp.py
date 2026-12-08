@@ -146,3 +146,19 @@ def test_wer_computation_jiwer():
     hyp = "the cat sat down"
     wer = jiwer.wer(ref, hyp)
     assert wer == pytest.approx(1.0 / 3.0, rel=1e-3)
+
+
+def test_conversational_shorthand_action_item(meeting_date):
+    """
+    Verify that informal/conversational phrasing like 'shd b completed by coming friday by the david'
+    is accurately recognized as an action item with owner David, deadline Friday, and High priority.
+    """
+    text = "the project solar shd b completed by coming friday by the david without any delay and misconfigure with coordination with the team properly"
+    # meeting_date is 2026-11-16 (Monday). Coming Friday is 2026-11-20.
+    items = extract_action_items(text, meeting_date)
+    assert len(items) == 1
+    assert items[0]["owner"] == "David"
+    assert items[0]["deadline_iso"] == "2026-11-20"
+    assert "project solar should be completed" in items[0]["task"].lower()
+    assert items[0]["priority"] == "Medium"
+

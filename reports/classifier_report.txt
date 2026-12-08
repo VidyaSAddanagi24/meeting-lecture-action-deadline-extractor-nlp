@@ -1,0 +1,17 @@
+ACTION-ITEM CLASSIFIER REPORT
+========================================
+Training sentences: 1000 (synthetic 400, real 600)
+
+Hold-out from training data (OPTIMISTIC: template sentences repeat patterns)  (n=200)
+  precision 0.962   recall 1.000   F1 0.980
+  confusion: TP 100  FP 4  FN 0  TN 96
+
+REAL test set with the probe model (use this number in the report)  (n=100)
+  precision 0.904   recall 0.940   F1 0.922
+  confusion: TP 47  FP 5  FN 3  TN 45
+
+REAL test set with the FINAL model  (n=100)
+  precision 0.889   recall 0.960   F1 0.923
+  confusion: TP 48  FP 6  FN 2  TN 44
+
+Model saved to models\action_clf.joblib

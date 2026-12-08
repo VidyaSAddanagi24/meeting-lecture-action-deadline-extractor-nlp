@@ -8,3 +8,5 @@ data/user_runs/
 node_modules/
 frontend/dist/
 .env
+client_secret.json
+token.json

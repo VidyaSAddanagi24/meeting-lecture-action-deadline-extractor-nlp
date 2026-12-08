@@ -1,0 +1,1 @@
+Let us talk about computer networks. A router forwards data packets between different networks. The domain name system translates website names into addresses. Students must complete the networking worksheet by the end of this week. We will have a short test on Wednesday.

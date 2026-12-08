@@ -1,0 +1,1 @@
+The main issue this sprint was the slow login page. David must fix the database query immediately. Lisa will test the new version on Thursday. We decided to keep the current design and improve performance first. If anything blocks you, please tell me before the end of the day.

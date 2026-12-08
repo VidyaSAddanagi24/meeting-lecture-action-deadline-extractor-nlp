@@ -1,0 +1,1 @@
+Today we are discussing machine learning. A neural network learns patterns from data by adjusting its weights. Overfitting happens when a model memorizes the training set instead of learning general rules. Students should submit assignment two by the twentieth of November. The quiz will be held next Monday.

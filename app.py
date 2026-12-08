@@ -1,510 +1,462 @@
-from flask import (Flask, render_template, Response, request,
-                   redirect, url_for, send_from_directory, jsonify)
-from werkzeug.utils import secure_filename
-from bisect import bisect_right
-from collections import Counter
-from datetime import datetime
-from heapq import nlargest
-from io import BytesIO
+"""MeetLens: meeting and lecture summarizer. Run with: python app.py"""
+import csv
+import hashlib
 import os
 import re
+import uuid
 import warnings
+from bisect import bisect_right
+from collections import Counter
+from datetime import datetime, timedelta
+from heapq import nlargest
+from io import BytesIO, StringIO
 
 import dateparser
 import spacy
-import whisper
+from flask import (Flask, Response, redirect, render_template,
+                   request, send_from_directory, url_for)
+from werkzeug.utils import secure_filename
+
+import nlp_actions                      # action-item rules (nlp_actions.py)
+import study                            # flashcards and quiz (study.py)
+from nlp_actions import detect_priority, extract_action_items
 
 warnings.filterwarnings("ignore", category=UserWarning)
 
 app = Flask(__name__)
+from flasgger import Swagger
+
+swagger = Swagger(app)
+app.config["MAX_CONTENT_LENGTH"] = 200 * 1024 * 1024
 nlp = spacy.load("en_core_web_sm")
+nlp_actions.nlp = nlp                   # reuse the loaded spaCy model
 
-UPLOAD_FOLDER = "uploads"
-os.makedirs(UPLOAD_FOLDER, exist_ok=True)
-
-state = {"result": None}   # latest result, used by the page and downloads
-_model = {"m": None}       # Whisper model, loaded once
-
-PRIORITIES = ("High", "Medium", "Low")
+UPLOADS = "uploads"
+os.makedirs(UPLOADS, exist_ok=True)
+ALLOWED = {".mp3", ".wav", ".m4a", ".mp4", ".mkv", ".webm", ".ogg", ".flac"}
+state = {"r": None}                     # latest result (single user, local app)
+_model = {"m": None}
 
 
-# ---------- TRANSCRIPTION ----------
-def clean_transcript(text):
+# ---------- speech to text ----------
+def clean(text):
     return re.sub(r"\s+", " ", text).strip()
 
 
-def transcribe(path):
-    """Returns (transcript_text, segments). Segments map text offsets to audio time."""
-    if _model["m"] is None:
-        _model["m"] = whisper.load_model("small")
-    result = _model["m"].transcribe(path, language="en")
+MODEL_DIR = os.path.join("models", "faster-whisper-base")   # filled by download_models.py
 
-    parts, segments, pos = [], [], 0
-    for seg in result["segments"]:
-        text = clean_transcript(seg["text"])
-        if not text:
-            continue
-        segments.append({"char_start": pos, "start": seg["start"]})
-        parts.append(text)
-        pos += len(text) + 1
-    return " ".join(parts), segments
+
+def transcribe(path):
+    """Returns (text, segments)."""
+    from faster_whisper import WhisperModel
+
+    if _model["m"] is None:
+        source = MODEL_DIR if os.path.isdir(MODEL_DIR) else "base"
+        _model["m"] = WhisperModel(
+            source,
+            device="cpu",
+            compute_type="int8",
+            cpu_threads=8,
+            num_workers=1
+        )
+
+    segments, info = _model["m"].transcribe(
+        path,
+        language="en",
+        beam_size=3,
+        vad_filter=True
+    )
+
+    detected_language = info.language
+    language_probability = info.language_probability
+
+    parts, segs, pos = [], [], 0
+
+    for s in segments:
+        t = clean(s.text)
+        if t:
+            segs.append((pos, s.start))
+            parts.append(t)
+            pos += len(t) + 1
+
+    return " ".join(parts), segs
 
 
 def fmt_time(sec):
-    sec = int(sec)
-    return f"{sec // 60}:{sec % 60:02d}"
+    return f"{int(sec) // 60}:{int(sec) % 60:02d}"
 
 
-def time_for_offset(segments, offset):
-    starts = [s["char_start"] for s in segments]
-    i = bisect_right(starts, offset) - 1
-    return segments[max(i, 0)]["start"]
+# ---------- summary ----------
 
-
-# ---------- SUMMARIZATION ----------
-def summarize_points(text, num_sentences, segments=None):
+def summarize_both(text, segs=None):
     doc = nlp(text)
-    sentences = list(doc.sents)
+    sents = list(doc.sents)
 
-    if len(sentences) <= num_sentences:
-        chosen = sentences
-    else:
-        freq = Counter(t.text.lower() for t in doc
-                       if not t.is_stop and not t.is_punct and t.text.strip())
-        top = max(freq.values()) if freq else 1
-        scores = {s: sum(freq.get(t.text.lower(), 0) / top for t in s)
-                  for s in sentences}
-        chosen = sorted(nlargest(num_sentences, scores, key=scores.get),
-                        key=lambda s: s.start)
+    if not sents:
+        return [], []
 
-    points = []
-    for s in chosen:
-        t = time_for_offset(segments, s.start_char) if segments else None
-        points.append({
-            "text": s.text.strip(),
-            "time": t,
-            "label": fmt_time(t) if t is not None else None,
-        })
-    return points
-
-
-def point_line(p):
-    return f"[{p['label']}] {p['text']}" if p["label"] else p["text"]
-
-
-# ---------- PRIORITY ----------
-URGENT_RE = re.compile(
-    r"\b(urgent|urgently|asap|immediately|critical|right away|today|tonight|tomorrow|eod|end of day)\b",
-    re.IGNORECASE)
-LOW_RE = re.compile(
-    r"\b(whenever|eventually|sometime|when you can|if possible|optional|no rush|low priority)\b",
-    re.IGNORECASE)
-
-
-def detect_priority(text, deadline_iso, meeting_date):
-    """Keyword cues first, then how close the deadline is to the meeting date."""
-    if URGENT_RE.search(text):
-        return "High"
-    if LOW_RE.search(text):
-        return "Low"
-    if deadline_iso:
-        days = (datetime.strptime(deadline_iso, "%Y-%m-%d") - meeting_date).days
-        if days <= 2:
-            return "High"
-        if days > 14:
-            return "Low"
-    return "Medium"
-
-
-# ---------- MEETING MODE ----------
-ACTION_CUES = ("will", "should", "need", "must", "going to",
-               "has to", "please", "can you")
-DECISION_CUES = ("decided", "agreed", "finalized", "approved",
-                 "we will go with", "settled on")
-
-
-def clean_task_text(sentence, owner):
-    task = sentence.strip()
-    if owner:
-        task = re.sub(rf"^{re.escape(owner)}\s*", "", task, flags=re.IGNORECASE)
-    for phrase in ("will ", "needs to ", "should ", "has to ",
-                   "is going to ", "must "):
-        if task.lower().startswith(phrase):
-            task = task[len(phrase):]
-            break
-    return task[0].upper() + task[1:] if task else task
-
-
-def resolve_date(phrase, meeting_date):
-    return dateparser.parse(
-        phrase,
-        settings={"PREFER_DATES_FROM": "future", "RELATIVE_BASE": meeting_date},
+    freq = Counter(
+        t.text.lower() for t in doc
+        if not t.is_stop and not t.is_punct and t.text.strip()
     )
 
+    top = max(freq.values()) if freq else 1
 
-def extract_action_items(text, meeting_date):
-    doc = nlp(text)
-    items = []
-    for sent in doc.sents:
-        s = nlp(sent.text)
-        owner = next((e.text for e in s.ents if e.label_ == "PERSON"), None)
-        if not owner:
-            continue
-        if not any(cue in sent.text.lower() for cue in ACTION_CUES):
-            continue
+    score = {
+        s: sum(freq.get(t.text.lower(), 0) / top for t in s)
+        for s in sents
+    }
 
-        deadline_iso, deadline_show = None, "Not specified"
-        for e in s.ents:
-            if e.label_ in ("DATE", "TIME"):
-                parsed = resolve_date(e.text, meeting_date)
-                if parsed:
-                    deadline_iso = parsed.strftime("%Y-%m-%d")
-                    deadline_show = parsed.strftime("%a, %b %d, %Y")
-                    break
+    def make_summary(n):
+        if len(sents) <= n:
+            chosen = sents
+        else:
+            chosen = sorted(
+                nlargest(n, score, key=score.get),
+                key=lambda s: s.start
+            )
 
-        items.append({
-            "task": clean_task_text(sent.text, owner),
-            "owner": owner,
-            "deadline": deadline_show,
-            "deadline_iso": deadline_iso,
-            "priority": detect_priority(sent.text, deadline_iso, meeting_date),
-        })
-    return items
+        out = []
+        offsets = [c for c, _ in segs] if segs else []
 
+        for s in chosen:
+            t = None
+            if segs:
+                idx = max(bisect_right(offsets, s.start_char) - 1, 0)
+                t = segs[idx][1]
 
-def extract_decisions(text):
-    doc = nlp(text)
-    return [s.text.strip() for s in doc.sents
-            if any(c in s.text.lower() for c in DECISION_CUES)]
+            out.append({
+                "text": s.text.strip(),
+                "time": t,
+                "label": fmt_time(t) if t is not None else None
+            })
 
+        return out
 
-# ---------- LECTURE MODE ----------
-ASSIGNMENT_CUES = ("assignment", "homework", "submit", "due",
-                   "exam", "quiz", "project", "test")
+    return make_summary(2), make_summary(6)
 
 
-def extract_key_concepts(text, n=8):
-    doc = nlp(text)
-    counts = Counter(
-        chunk.text.lower().strip()
-        for chunk in doc.noun_chunks
-        if not chunk.root.is_stop
-        and chunk.root.pos_ in ("NOUN", "PROPN")
-        and len(chunk.text) > 3
-    )
+
+DECISION = ("decided", "agreed", "finalized", "approved", "settled on", "we will go with")
+ASSIGN = ("assignment", "homework", "submit", "due", "exam", "quiz", "project", "test", "lab")
+
+
+def decisions(text):
+    return [s.text.strip() for s in nlp(text).sents
+            if any(c in s.text.lower() for c in DECISION)]
+
+
+def concepts(text, n=8):
+    counts = Counter(c.text.lower().strip() for c in nlp(text).noun_chunks
+                     if not c.root.is_stop and c.root.pos_ in ("NOUN", "PROPN")
+                     and len(c.text) > 3)
     return [c for c, _ in counts.most_common(n)]
 
 
-def extract_assignment_deadlines(text, meeting_date):
-    doc = nlp(text)
+def lecture_deadlines(text, base):
     out = []
-    for sent in doc.sents:
-        if not any(c in sent.text.lower() for c in ASSIGNMENT_CUES):
+    for sent in nlp(text).sents:
+        if not any(c in sent.text.lower() for c in ASSIGN):
             continue
-        s = nlp(sent.text)
-        for e in s.ents:
+        for e in sent.ents:
             if e.label_ in ("DATE", "TIME"):
-                parsed = resolve_date(e.text, meeting_date)
-                if parsed:
-                    iso = parsed.strftime("%Y-%m-%d")
-                    out.append({
-                        "task": sent.text.strip(),
-                        "owner": "Students",
-                        "deadline": parsed.strftime("%a, %b %d, %Y"),
-                        "deadline_iso": iso,
-                        "priority": detect_priority(sent.text, iso, meeting_date),
-                    })
+                d = dateparser.parse(e.text, settings={"PREFER_DATES_FROM": "future",
+                                                       "RELATIVE_BASE": base})
+                if d:
+                    iso = d.strftime("%Y-%m-%d")
+                    out.append({"task": sent.text.strip(), "owner": "Students",
+                                "deadline": d.strftime("%a, %b %d, %Y"),
+                                "deadline_iso": iso,
+                                "priority": detect_priority(sent.text, iso, base),
+                                "confidence": "Medium"})
                     break
     return out
 
 
-# ---------- EXPORTS ----------
-def generate_report_text(r):
-    lines = ["MEETING/LECTURE REPORT", "=" * 40,
-             f"Mode: {r['mode']}   Date: {r['meeting_date']}", "",
-             "SHORT SUMMARY:"]
-    lines += [f"- {point_line(p)}" for p in r["short_summary"]]
-    lines += ["", "DETAILED SUMMARY:"]
-    lines += [f"- {point_line(p)}" for p in r["detailed_summary"]]
-    lines.append("")
-
-    if r["mode"] == "meeting":
-        lines.append("DECISIONS:")
-        lines += [f"- {d}" for d in r["decisions"]] or ["- None detected"]
-    else:
-        lines += ["KEY CONCEPTS:", ", ".join(r["concepts"]) or "None detected"]
-
-    lines += ["", "ACTION ITEMS / DEADLINES:", "-" * 40]
-    for it in r["items"]:
-        lines += [f"Task: {it['task']}", f"Owner: {it['owner']}",
-                  f"Deadline: {it['deadline']}", f"Priority: {it['priority']}", ""]
-    if not r["items"]:
-        lines.append("None detected.")
-    return "\n".join(lines)
+# ---------- exports ----------
+def report_text(r):
+    L = ["MEETING / LECTURE REPORT", "=" * 40, f"Mode: {r['mode']}   Date: {r['meeting_date']}",
+         "", "SUMMARY:"]
+    L += [f"- {'[' + p['label'] + '] ' if p['label'] else ''}{p['text']}" for p in r["summary"]]
+    L += ["", "DETAILED SUMMARY:"]
+    L += [f"- {p['text']}" for p in r.get("detailed", [])]
+    L += ["", "DECISIONS:" if r["mode"] == "meeting" else "KEY CONCEPTS:"]
+    L += [f"- {x}" for x in (r.get("decisions") or r.get("concepts") or ["None detected"])]
+    L += ["", "ACTION ITEMS:", "-" * 40]
+    for a in r["actions"]:
+        L += [f"Task: {a['task']}", f"Owner: {a['owner']}",
+              f"Deadline: {a['deadline']}", f"Priority: {a['priority']}", ""]
+    if not r["actions"]:
+        L.append("None.")
+    return "\n".join(L).encode("utf-8")
 
 
-def build_docx(r):
+def make_docx(r):
     from docx import Document
-    doc = Document()
-    title = "Minutes of Meeting" if r["mode"] == "meeting" else "Lecture Notes"
-    doc.add_heading(title, 0)
-    doc.add_paragraph(f"Date: {r['meeting_date']}")
-
-    doc.add_heading("Summary", 1)
-    for p in r["short_summary"]:
-        doc.add_paragraph(point_line(p), style="List Bullet")
-
-    doc.add_heading("Detailed summary", 1)
-    for p in r["detailed_summary"]:
-        doc.add_paragraph(point_line(p), style="List Bullet")
-
-    if r["mode"] == "meeting":
-        doc.add_heading("Decisions", 1)
-        if r["decisions"]:
-            for d in r["decisions"]:
-                doc.add_paragraph(d, style="List Bullet")
-        else:
-            doc.add_paragraph("None detected.")
-    else:
-        doc.add_heading("Key concepts", 1)
-        doc.add_paragraph(", ".join(r["concepts"]) or "None detected.")
-
-    doc.add_heading("Action items" if r["mode"] == "meeting" else "Assignment deadlines", 1)
-    if r["items"]:
-        table = doc.add_table(rows=1, cols=4)
-        table.style = "Table Grid"
-        for cell, label in zip(table.rows[0].cells, ("Task", "Owner", "Deadline", "Priority")):
-            cell.text = label
-            for run in cell.paragraphs[0].runs:
-                run.bold = True
-        for it in r["items"]:
-            cells = table.add_row().cells
-            cells[0].text = it["task"]
-            cells[1].text = it["owner"]
-            cells[2].text = it["deadline"]
-            cells[3].text = it["priority"]
-    else:
-        doc.add_paragraph("None detected.")
-
+    d = Document()
+    d.add_heading("Minutes of Meeting" if r["mode"] == "meeting" else "Lecture Notes", 0)
+    d.add_paragraph(f"Date: {r['meeting_date']}")
+    d.add_heading("Summary", 1)
+    for p in r["summary"]:
+        d.add_paragraph(p["text"], style="List Bullet")
+    d.add_heading("Detailed summary", 1)
+    for p in r.get("detailed", []):
+        d.add_paragraph(p["text"], style="List Bullet")
+    d.add_heading("Decisions" if r["mode"] == "meeting" else "Key concepts", 1)
+    for x in (r.get("decisions") or r.get("concepts") or ["None detected."]):
+        d.add_paragraph(x, style="List Bullet")
+    d.add_heading("Action items", 1)
+    if r["actions"]:
+        t = d.add_table(rows=1, cols=4)
+        t.style = "Table Grid"
+        for c, h in zip(t.rows[0].cells, ("Task", "Owner", "Deadline", "Priority")):
+            c.text = h
+        for a in r["actions"]:
+            cells = t.add_row().cells
+            for c, v in zip(cells, (a["task"], a["owner"], a["deadline"], a["priority"])):
+                c.text = v
     buf = BytesIO()
-    doc.save(buf)
+    d.save(buf)
     return buf.getvalue()
 
 
-def pdf_safe(text):
-    # built-in PDF fonts only support Latin-1, so replace anything else
-    return str(text).encode("latin-1", "replace").decode("latin-1")
-
-
-def build_pdf(r):
+def make_pdf(r):
     from fpdf import FPDF
     pdf = FPDF()
-    pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
 
-    def write(text, size=11, bold=False, color=(0, 0, 0), gap=0):
+    def w(text, size=11, bold=False, gap=0):
         pdf.set_font("Helvetica", "B" if bold else "", size)
-        pdf.set_text_color(*color)
         if gap:
             pdf.ln(gap)
-        pdf.multi_cell(0, 6 if size <= 12 else 9, pdf_safe(text),
+        pdf.multi_cell(0, 6, str(text).encode("latin-1", "replace").decode("latin-1"),
                        new_x="LMARGIN", new_y="NEXT")
 
-    navy = (30, 58, 138)
-    title = "Minutes of Meeting" if r["mode"] == "meeting" else "Lecture Notes"
-    write(title, size=20, bold=True, color=navy)
-    write(f"Date: {r['meeting_date']}", color=(90, 100, 120))
-
-    write("Summary", size=13, bold=True, color=navy, gap=4)
-    for p in r["short_summary"]:
-        write(f"- {point_line(p)}")
-
-    write("Detailed summary", size=13, bold=True, color=navy, gap=4)
-    for p in r["detailed_summary"]:
-        write(f"- {point_line(p)}")
-
-    if r["mode"] == "meeting":
-        write("Decisions", size=13, bold=True, color=navy, gap=4)
-        for d in r["decisions"] or ["None detected."]:
-            write(f"- {d}")
-    else:
-        write("Key concepts", size=13, bold=True, color=navy, gap=4)
-        write(", ".join(r["concepts"]) or "None detected.")
-
-    write("Action items" if r["mode"] == "meeting" else "Assignment deadlines",
-          size=13, bold=True, color=navy, gap=4)
-    if r["items"]:
-        for i, it in enumerate(r["items"], 1):
-            write(f"{i}. {it['task']}", bold=True)
-            write(f"    Owner: {it['owner']}   |   Deadline: {it['deadline']}   |   Priority: {it['priority']}",
-                  color=(90, 100, 120))
-    else:
-        write("None detected.")
-
+    w("Minutes of Meeting" if r["mode"] == "meeting" else "Lecture Notes", 18, True)
+    w(f"Date: {r['meeting_date']}")
+    w("Summary", 13, True, 4)
+    for p in r["summary"]:
+        w(f"- {p['text']}")
+    w("Detailed summary", 13, True, 4)
+    for p in r.get("detailed", []):
+        w(f"- {p['text']}")
+    w("Decisions" if r["mode"] == "meeting" else "Key concepts", 13, True, 4)
+    for x in (r.get("decisions") or r.get("concepts") or ["None detected."]):
+        w(f"- {x}")
+    w("Action items", 13, True, 4)
+    for i, a in enumerate(r["actions"], 1):
+        w(f"{i}. {a['task']}", bold=True)
+        w(f"    {a['owner']}  |  {a['deadline']}  |  {a['priority']}")
     return bytes(pdf.output())
 
 
-def generate_ics(items):
+def make_ics(items):
     def esc(t):
-        return t.replace("\\", "\\\\").replace(",", "\\,").replace(";", "\\;")
+        return t.replace("\\", "\\\\").replace(",", "\\,").replace(";", "\\;").replace("\n", "\\n")
 
-    ics_priority = {"High": 1, "Medium": 5, "Low": 9}
-    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//MeetingSummarizer//EN"]
+    def fold(line):
+        return "\r\n ".join(line[i:i + 70] for i in range(0, len(line), 70))
+
     stamp = datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
-    for i, it in enumerate(items):
-        if not it["deadline_iso"]:
+    L = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//MeetLens//EN", "CALSCALE:GREGORIAN"]
+    for a in items:
+        iso = a.get("deadline_iso")
+        if not iso:
             continue
-        d = it["deadline_iso"].replace("-", "")
-        lines += ["BEGIN:VEVENT",
-                  f"UID:{i}-{d}@meetingsummarizer",
-                  f"DTSTAMP:{stamp}",
-                  f"DTSTART;VALUE=DATE:{d}",
-                  f"SUMMARY:{esc(it['owner'] + ': ' + it['task'])}",
-                  f"PRIORITY:{ics_priority.get(it['priority'], 5)}",
-                  "END:VEVENT"]
-    lines.append("END:VCALENDAR")
-    return "\r\n".join(lines)
+        end = (datetime.strptime(iso, "%Y-%m-%d") + timedelta(days=1)).strftime("%Y%m%d")
+        uid = hashlib.sha1(f"{a['owner']}|{a['task']}|{iso}".lower().encode()).hexdigest()
+        L += ["BEGIN:VEVENT", f"UID:{uid}@meetlens", f"DTSTAMP:{stamp}",
+              f"DTSTART;VALUE=DATE:{iso.replace('-', '')}", f"DTEND;VALUE=DATE:{end}",
+              fold("SUMMARY:" + esc(f"[{a['priority']}] {a['owner']}: {a['task']}")),
+              "BEGIN:VALARM", "ACTION:DISPLAY", "DESCRIPTION:Deadline", "TRIGGER:-P1D", "END:VALARM",
+              "END:VEVENT"]
+    L.append("END:VCALENDAR")
+    return "\r\n".join(L).encode("utf-8")
 
 
-# ---------- ROUTES ----------
-def ready_result():
-    r = state["result"]
-    return r if r and "error" not in r else None
+# ---------- routes ----------
+def fail(msg):
+    state["r"] = {"error": msg}
+    return redirect(url_for("home"))
 
-
-@app.route("/")
+@app.get("/")
 def home():
-    return render_template("index.html", r=state["result"])
+    """
+    Display the home page.
+    ---
+    tags:
+      - Home
+    responses:
+      200:
+        description: Home page displayed successfully
+    """
+    return render_template("index.html", r=state["r"])
 
 
-@app.route("/process", methods=["POST"])
+@app.post("/process")
 def process():
-    mode = request.form.get("mode", "meeting")
-    date_str = request.form.get("meeting_date") or datetime.now().strftime("%Y-%m-%d")
-    meeting_date = datetime.strptime(date_str, "%Y-%m-%d")
+
+    """
+    Process a meeting or lecture recording or transcript.
+    ---
+    tags:
+      - Processing
+    consumes:
+      - multipart/form-data
+    parameters:
+      - name: mode
+        in: formData
+        type: string
+        enum: [meeting, lecture]
+        required: false
+      - name: meeting_date
+        in: formData
+        type: string
+        required: false
+        description: Date in YYYY-MM-DD format
+      - name: transcript
+        in: formData
+        type: string
+        required: false
+        description: Pasted transcript text
+      - name: media_file
+        in: formData
+        type: file
+        required: false
+        description: Audio recording
+    responses:
+      302:
+        description: Redirects to the home page after processing
+    """
+
+    mode = "lecture" if request.form.get("mode") == "lecture" else "meeting"
+    ds = request.form.get("meeting_date") or datetime.now().strftime("%Y-%m-%d")
+
+    mode = "lecture" if request.form.get("mode") == "lecture" else "meeting"
+    ds = request.form.get("meeting_date") or datetime.now().strftime("%Y-%m-%d")
+    try:
+        base = datetime.strptime(ds, "%Y-%m-%d")
+    except ValueError:
+        return fail("Enter the date as year-month-day.")
 
     pasted = request.form.get("transcript", "").strip()
-    file = request.files.get("media_file")
-    segments, media = None, None
-
+    f = request.files.get("media_file")
+    segs, media = None, None
     try:
         if pasted:
-            transcript = clean_transcript(pasted)
-        elif file and file.filename:
-            media = secure_filename(file.filename)
-            path = os.path.join(UPLOAD_FOLDER, media)
-            file.save(path)
-            transcript, segments = transcribe(path)
+            text = clean(pasted)
+        elif f and f.filename:
+            if os.path.splitext(f.filename)[1].lower() not in ALLOWED:
+                return fail("Unsupported file type. Use mp3, wav, m4a, mp4, mkv, webm, ogg or flac.")
+            media = f"{uuid.uuid4().hex[:8]}_{secure_filename(f.filename)}"
+            path = os.path.join(UPLOADS, media)
+            f.save(path)
+            text, segs = transcribe(path)
         else:
-            state["result"] = {"error": "Please upload a file or paste a transcript."}
-            return redirect(url_for("home"))
-    except Exception as e:
-        state["result"] = {"error": f"Processing failed: {e}"}
-        return redirect(url_for("home"))
+            return fail("Upload a recording or paste a transcript.")
+    except Exception as e:  # noqa: BLE001 (show a friendly message, e.g. ffmpeg missing)
+        return fail(f"Processing failed: {e}. If the speech model could not be loaded, run \"python download_models.py\" once while online.")
+    if not text:
+        return fail("No speech was found in that recording.")
+    summary, detailed = summarize_both(text, segs)
 
-    result = {
+    r = {
         "mode": mode,
-        "meeting_date": date_str,
-        "transcript": transcript,
+        "meeting_date": ds,
+        "transcript": text,
         "media": media,
-        "short_summary": summarize_points(transcript, 2, segments),
-        "detailed_summary": summarize_points(transcript, 6, segments),
+        "summary": summary,
+        "detailed": detailed,
     }
     if mode == "meeting":
-        result["decisions"] = extract_decisions(transcript)
-        result["items"] = extract_action_items(transcript, meeting_date)
+        r["decisions"] = decisions(text)
+        r["actions"] = extract_action_items(text, base)
     else:
-        result["concepts"] = extract_key_concepts(transcript)
-        result["items"] = extract_assignment_deadlines(transcript, meeting_date)
-
-    state["result"] = result
+        r["concepts"] = concepts(text)
+        r["actions"] = lecture_deadlines(text, base)
+        sents = [s.text.strip() for s in nlp(text).sents]
+        pool = concepts(text, 15)
+        r["flashcards"] = study.flashcards(sents, pool)
+        r["quiz"] = study.quiz(r["flashcards"], pool)
+    state["r"] = r
     return redirect(url_for("home"))
 
 
-@app.route("/items", methods=["POST"])
-def update_items():
-    """Receives the edited action-item table and replaces the stored items."""
-    r = ready_result()
-    data = request.get_json(silent=True)
-    if r is None or not isinstance(data, list):
-        return jsonify(ok=False), 400
-
-    cleaned = []
-    for row in data[:200]:
-        if not isinstance(row, dict):
-            continue
-        task = str(row.get("task") or "").strip()[:500]
-        if not task:
-            continue
-        owner = str(row.get("owner") or "").strip()[:80] or "Unassigned"
-
-        iso = str(row.get("deadline_iso") or "").strip()
-        try:
-            d = datetime.strptime(iso, "%Y-%m-%d")
-            show = d.strftime("%a, %b %d, %Y")
-        except ValueError:
-            iso, show = None, "Not specified"
-
-        priority = row.get("priority")
-        if priority not in PRIORITIES:
-            priority = "Medium"
-
-        cleaned.append({"task": task, "owner": owner, "deadline": show,
-                        "deadline_iso": iso, "priority": priority})
-
-    r["items"] = cleaned
-    return jsonify(ok=True, count=len(cleaned))
+@app.get("/export/<kind>")
+def export(kind):
+    """
+    Export the generated meeting or lecture report.
+    ---
+    tags:
+      - Export
+    parameters:
+      - name: kind
+        in: path
+        type: string
+        required: true
+        enum: [txt, ics, cards, docx, pdf]
+        description: Export format
+    responses:
+      200:
+        description: Export file generated successfully
+      400:
+        description: Generate a summary first
+      404:
+        description: Unknown export type
+    """
 
 
-@app.route("/download")
-def download_txt():
-    r = ready_result()
-    if not r:
-        return "Nothing to download yet.", 400
-    return Response(generate_report_text(r), mimetype="text/plain",
-                    headers={"Content-Disposition": "attachment; filename=report.txt"})
-
-
-@app.route("/download/docx")
-def download_docx():
-    r = ready_result()
-    if not r:
-        return "Nothing to download yet.", 400
+    r = state["r"]
+    if not r or "error" in r:
+        return "Generate a summary first.", 400
     try:
-        data = build_docx(r)
-    except ImportError:
-        return "Missing library. Run: pip install python-docx", 500
-    return Response(
-        data,
-        mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        headers={"Content-Disposition": "attachment; filename=minutes.docx"})
+        if kind == "txt":
+            return Response(report_text(r), mimetype="text/plain",
+                            headers={"Content-Disposition": "attachment; filename=report.txt"})
+        if kind == "ics":
+            return Response(make_ics(r["actions"]), mimetype="text/calendar",
+                            headers={"Content-Disposition": "attachment; filename=deadlines.ics"})
+        if kind == "cards":
+            buf = StringIO()
+            w = csv.writer(buf)
+            for c in r.get("flashcards", []):
+                w.writerow([c["front"], f"{c['back']} | {c['source']}"])
+            return Response(buf.getvalue().encode("utf-8"), mimetype="text/csv",
+                            headers={"Content-Disposition": "attachment; filename=flashcards.csv"})
+        if kind == "docx":
+            return Response(make_docx(r), headers={
+                "Content-Type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "Content-Disposition": "attachment; filename=minutes.docx"})
+        if kind == "pdf":
+            return Response(make_pdf(r), mimetype="application/pdf",
+                            headers={"Content-Disposition": "attachment; filename=minutes.pdf"})
+    except ImportError as e:
+        return f"Missing library: {e}. Run pip install -r requirements.txt", 500
+    return "Unknown export type.", 404
+
+@app.get("/media/<path:name>")
+def media(name):
+    """
+    Retrieve an uploaded media file.
+    ---
+    tags:
+      - Media
+    parameters:
+      - name: name
+        in: path
+        type: string
+        required: true
+        description: Uploaded media filename
+    responses:
+      200:
+        description: Media file returned successfully
+      404:
+        description: File not found
+    """
+    return send_from_directory(UPLOADS, name)
 
 
-@app.route("/download/pdf")
-def download_pdf():
-    r = ready_result()
-    if not r:
-        return "Nothing to download yet.", 400
-    try:
-        data = build_pdf(r)
-    except ImportError:
-        return "Missing library. Run: pip install fpdf2", 500
-    return Response(data, mimetype="application/pdf",
-                    headers={"Content-Disposition": "attachment; filename=minutes.pdf"})
 
-
-@app.route("/calendar")
-def calendar():
-    r = ready_result()
-    if not r:
-        return "Nothing to export yet.", 400
-    return Response(generate_ics(r["items"]), mimetype="text/calendar",
-                    headers={"Content-Disposition": "attachment; filename=action_items.ics"})
-
-
-@app.route("/media/<path:filename>")
-def media(filename):
-    return send_from_directory(UPLOAD_FOLDER, filename)
 
 
 if __name__ == "__main__":
