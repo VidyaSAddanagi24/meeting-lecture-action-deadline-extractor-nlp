@@ -4,6 +4,8 @@ MeetLens is an AI-powered application that converts meeting recordings, lecture 
 
 The application provides separate Meeting and Lecture modes to help users manage discussions, understand lectures, and organize important information.
 
+**MeetLens is designed for fully offline processing.** Its core AI functionalities use locally downloaded models and locally executed processing pipelines, allowing users to process recordings and generate results without depending on cloud-based AI services or external APIs.
+
 ## Features
 
 ### 1. Meeting and Lecture Modes
@@ -27,6 +29,7 @@ The application provides separate Meeting and Lecture modes to help users manage
 - Supports timestamped transcription.
 - Supports different Whisper model sizes, including Base and Small.
 - Supports multilingual audio transcription depending on the selected model.
+- Performs transcription locally without requiring cloud-based speech recognition services.
 
 ### 3. Speaker Identification and Diarization
 
@@ -35,13 +38,15 @@ The application provides separate Meeting and Lecture modes to help users manage
 - Allows users to provide custom speaker names.
 - Organizes transcript segments by speaker.
 - Helps associate action items with the corresponding speakers.
+- Runs speaker diarization locally using downloaded models.
 
 ### 4. AI-Powered Summarization
 
 - Generates structured summaries from transcripts.
 - Extracts important discussion points.
 - Identifies decisions and key concepts.
-- Supports available LLM-based summarization integrations and local processing options.
+- Supports local summarization and processing options.
+- Keeps core summarization workflows independent of external cloud AI services.
 
 ### 5. Action Item Extraction
 
@@ -50,6 +55,7 @@ The application provides separate Meeting and Lecture modes to help users manage
 - Identifies task owners when speaker information is available.
 - Extracts deadlines using date and time expressions.
 - Supports priority identification.
+- Uses locally stored models for action-item classification.
 
 ### 6. Searchable Meeting History
 
@@ -96,13 +102,20 @@ Files:
 - `test_diarization.py`
 - `diarize.py`
 
-### 8. Offline Processing and Model Optimization
+### 8. Fully Offline Processing and Model Optimization
 
-- Supports local speech recognition using downloaded Faster-Whisper models.
-- Supports local speaker diarization using downloaded Pyannote models.
+MeetLens is designed to perform its core AI processing locally without requiring an active internet connection after the required models and dependencies have been downloaded.
+
+- Supports local speech recognition using Faster-Whisper models.
+- Supports local speaker diarization using Pyannote models.
 - Uses a locally trained action-item classification model.
-- Reduces dependence on external services for supported local processing tasks.
+- Performs NLP and transcript processing locally.
+- Supports local summarization workflows.
+- Reduces dependence on external APIs and cloud-based AI services.
 - Provides different model sizes to balance processing speed and accuracy.
+- Keeps audio and transcript processing on the local machine for supported workflows.
+
+**Offline capability:** Once setup and model downloads are complete, the supported core processing workflows can run without an internet connection.
 
 ### 9. Export Options
 
@@ -116,8 +129,10 @@ Processed results can be exported in different formats:
 ### 10. Additional Integrations
 
 - Google Calendar integration for scheduling extracted tasks.
-- LLM summarization through available integrations.
+- Available LLM integrations for enhanced summarization.
 - Swagger UI for API documentation.
+
+Optional external integrations may require an internet connection. They are separate from the core offline processing pipeline.
 
 ## Technology Stack
 
@@ -169,7 +184,7 @@ miniproject/
 │   ├── asr_eval/
 │   ├── chatgpt/
 │   │   ├── batch_1.txt
-│   │   └── import_chatgpt.py
+│   │   └── import_chagtpt.py
 │   ├── raw_text/
 │   ├── labeling_examples.csv
 │   ├── nlp_gold.json
@@ -263,16 +278,16 @@ ffmpeg -version
 
 Create a `.env` file using `.env.example` as a reference.
 
-Configure the required credentials for integrations you want to use.
-
 For Pyannote:
-- Configure a Hugging Face access token.
+- Configure a Hugging Face access token for the initial model download.
 - Accept the required model terms.
 - Keep access tokens private.
 
 Never upload `.env` or API credentials to GitHub.
 
 ### 7. Download Required Models
+
+Download the required Faster-Whisper models:
 
 ```powershell
 python download_models.py
@@ -283,6 +298,8 @@ Download diarization models if required:
 ```powershell
 python download_diarization.py
 ```
+
+The initial setup requires an internet connection to install dependencies and download models. Once the required files are available locally, supported core processing can run offline.
 
 ### 8. Build the Frontend
 
@@ -367,6 +384,8 @@ Evaluation outputs are available in the `reports/` directory.
 - Custom speaker names are labels provided by users and do not verify real-world identities.
 - Offline processing performance depends on available CPU, GPU, memory, and model size.
 - Search and history functionality depends on the configured storage implementation.
+- Initial installation, dependency setup, and model downloads require internet access.
+- Optional external integrations, including online calendar or cloud-based LLM services, require connectivity.
 
 ## Future Enhancements
 
@@ -379,3 +398,5 @@ Evaluation outputs are available in the `reports/` directory.
 ## Objective
 
 The objective of MeetLens is to simplify meeting and lecture management by combining speech recognition, speaker diarization, natural language processing, machine learning, searchable meeting information, and AI-powered summarization in a single application.
+
+**MeetLens aims to provide a privacy-conscious, locally processed meeting and lecture management solution that can perform its core AI workflows without depending on cloud-based services.**
